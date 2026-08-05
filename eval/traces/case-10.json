@@ -1,0 +1,112 @@
+{
+  "case_id": "case-10",
+  "issue_url": "https://github.com/pallets/jinja/issues/1198",
+  "report": {
+    "likely_root_cause": "The base `Undefined` class does not define a `__contains__` method. When the `in` operator is used on an undefined value, Python falls back to checking `__iter__` instead, which causes unexpected behavior with StrictUndefined where `__iter__` is set to raise an error but `__contains__` is missing.",
+    "affected_files": [
+      "src/jinja2/runtime.py"
+    ],
+    "suggested_fix_approach": "Add a `__contains__` method to the base `Undefined` class that returns `False` by default (consistent with the empty iterator behavior). For `StrictUndefined`, explicitly define `__contains__` to call `_fail_with_undefined_error` to raise the appropriate error.",
+    "confidence": "high",
+    "reasoning_trace": [
+      "The issue shows that `'value' in data['missing_key']` raises `TypeError: argument of type 'StrictUndefined' is not iterable` instead of `UndefinedError`",
+      "Examined the `Undefined` base class (lines 796-909) and found it does NOT have a `__contains__` method defined",
+      "Found that `StrictUndefined` (lines 1039-1062) explicitly assigns `__contains__ = Undefined._fail_with_undefined_error` at line 1062",
+      "However, when Python doesn't find `__contains__` in the parent class, it falls back to using `__iter__` to check membership",
+      "The base `Undefined` has `__iter__` defined at line 898-899 that yields from an empty tuple (works fine)",
+      "But `StrictUndefined` overrides `__iter__` to call `_fail_with_undefined_error` at line 1060, which should raise but the fallback happens before that",
+      "The root cause is that without `__contains__` in the base class, StrictUndefined's assignment doesn't work as intended - Python needs `__contains__` to be defined to use it instead of falling back to iteration"
+    ]
+  },
+  "tool_calls_used": 8,
+  "budget_exhausted": false,
+  "input_tokens": 46488,
+  "output_tokens": 2602,
+  "tool_trace": [
+    {
+      "tool": "search_code",
+      "input": {
+        "query": "StrictUndefined",
+        "file_glob": "*.py"
+      },
+      "output_preview": "[\n {\n  \"file\": \"tests/test_api.py\",\n  \"line\": 14,\n  \"text\": \"from jinja2 import StrictUndefined\"\n },\n {\n  \"file\": \"tests/test_api.py\",\n  \"line\": 369,\n  \"text\": \"env = Environment(undefined=StrictUndefined)\"\n },\n {\n  \"file\": \"tests/test_filters.py\",\n  \"line\": 8,\n  \"text\": \"from jinja2 import StrictUndefined\"\n },\n {\n  \"file\": \"tests/test_filters.py\",\n  \"line\": 409,\n  \"text\": \"strict_env = Environmen",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "list_files",
+      "input": {
+        "path": ".",
+        "max_depth": 2
+      },
+      "output_preview": "[\n \".devcontainer/\",\n \".devcontainer/devcontainer.json\",\n \".devcontainer/on-create-command.sh\",\n \".github/\",\n \".github/ISSUE_TEMPLATE/\",\n \".github/workflows/\",\n \".github/pull_request_template.md\",\n \"docs/\",\n \"docs/_static/\",\n \"docs/examples/\",\n \"docs/api.rst\",\n \"docs/changes.rst\",\n \"docs/conf.py\",\n \"docs/extensions.rst\",\n \"docs/faq.rst\",\n \"docs/index.rst\",\n \"docs/integration.rst\",\n \"docs/intro.rst",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "read_file",
+      "input": {
+        "path": "src/jinja2/runtime.py",
+        "start_line": 1000,
+        "end_line": 1100
+      },
+      "output_preview": "1000\t\n1001\t        return self\n1002\t\n1003\t    def __getitem__(self, _name: str) -> \"ChainableUndefined\":  # type: ignore[override]\n1004\t        return self\n1005\t\n1006\t\n1007\tclass DebugUndefined(Undefined):\n1008\t    \"\"\"An undefined that returns the debug info when printed.\n1009\t\n1010\t    >>> foo = DebugUndefined(name='foo')\n1011\t    >>> str(foo)\n1012\t    '{{ foo }}'\n1013\t    >>> not foo\n1014\t    Tr",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "read_file",
+      "input": {
+        "path": "src/jinja2/runtime.py",
+        "start_line": 900,
+        "end_line": 1000
+      },
+      "output_preview": "900\t\n901\t    async def __aiter__(self) -> t.AsyncIterator[t.Any]:\n902\t        for _ in ():\n903\t            yield\n904\t\n905\t    def __bool__(self) -> bool:\n906\t        return False\n907\t\n908\t    def __repr__(self) -> str:\n909\t        return \"Undefined\"\n910\t\n911\t\n912\tdef make_logging_undefined(\n913\t    logger: t.Optional[\"logging.Logger\"] = None, base: type[Undefined] = Undefined\n914\t) -> type[Undefin",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "read_file",
+      "input": {
+        "path": "src/jinja2/runtime.py",
+        "start_line": 800,
+        "end_line": 910
+      },
+      "output_preview": "800\t    >>> foo = Undefined(name='foo')\n801\t    >>> str(foo)\n802\t    ''\n803\t    >>> not foo\n804\t    True\n805\t    >>> foo + 42\n806\t    Traceback (most recent call last):\n807\t      ...\n808\t    jinja2.exceptions.UndefinedError: 'foo' is undefined\n809\t    \"\"\"\n810\t\n811\t    __slots__ = (\n812\t        \"_undefined_hint\",\n813\t        \"_undefined_obj\",\n814\t        \"_undefined_name\",\n815\t        \"_undefined_e",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "search_code",
+      "input": {
+        "query": "__contains__",
+        "file_glob": "src/jinja2/runtime.py"
+      },
+      "output_preview": "[\n {\n  \"file\": \"src/jinja2/runtime.py\",\n  \"line\": 160,\n  \"text\": \"`__getitem__`, `__contains__`).  Additionally there is a :meth:`resolve`\"\n },\n {\n  \"file\": \"src/jinja2/runtime.py\",\n  \"line\": 326,\n  \"text\": \"def __contains__(self, name: str) -> bool:\"\n },\n {\n  \"file\": \"src/jinja2/runtime.py\",\n  \"line\": 1062,\n  \"text\": \"__contains__ = Undefined._fail_with_undefined_error\"\n }\n]",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "read_file",
+      "input": {
+        "path": "src/jinja2/runtime.py",
+        "start_line": 320,
+        "end_line": 330
+      },
+      "output_preview": "320\t        return context\n321\t\n322\t    keys = _dict_method_all(dict.keys)\n323\t    values = _dict_method_all(dict.values)\n324\t    items = _dict_method_all(dict.items)\n325\t\n326\t    def __contains__(self, name: str) -> bool:\n327\t        return name in self.vars or name in self.parent\n328\t\n329\t    def __getitem__(self, key: str) -> t.Any:\n330\t        \"\"\"Look up a variable by name with ``[]`` syntax, ",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "read_file",
+      "input": {
+        "path": "src/jinja2/runtime.py",
+        "start_line": 790,
+        "end_line": 920
+      },
+      "output_preview": "790\t\n791\t    def __repr__(self) -> str:\n792\t        name = \"anonymous\" if self.name is None else repr(self.name)\n793\t        return f\"<{type(self).__name__} {name}>\"\n794\t\n795\t\n796\tclass Undefined:\n797\t    \"\"\"The default undefined type. This can be printed, iterated, and treated as\n798\t    a boolean. Any other operation will raise an :exc:`UndefinedError`.\n799\t\n800\t    >>> foo = Undefined(name='foo",
+      "is_error": false,
+      "cached": false
+    }
+  ]
+}

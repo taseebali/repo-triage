@@ -1,0 +1,98 @@
+{
+  "case_id": "case-02",
+  "issue_url": "https://github.com/pallets/flask/issues/4295",
+  "report": {
+    "likely_root_cause": "The ErrorHandlerCallable type in src/flask/typing.py is defined with t.Any as the parameter type to work around variance issues, but this causes mypy to reject properly typed error handlers that specify concrete exception types like Exception or HTTPException.",
+    "affected_files": [
+      "src/flask/typing.py"
+    ],
+    "suggested_fix_approach": "Modify the ErrorHandlerCallable type definition to use a generic type variable bound to Exception instead of t.Any, or introduce an overload in the errorhandler/register_error_handler methods to accept handlers with specific exception types while still maintaining backward compatibility.",
+    "confidence": "high",
+    "reasoning_trace": [
+      "Located ErrorHandlerCallable definition in src/flask/typing.py lines 79-81, which uses t.Any for the exception parameter",
+      "Found comments in src/flask/typing.py lines 73-78 referencing issues #4095, #4295, #4297 about this exact problem",
+      "Examined errorhandler decorator (scaffold.py lines 598-639) which uses T_error_handler TypeVar to preserve function signatures",
+      "Examined register_error_handler method (scaffold.py lines 642-654) which expects ft.ErrorHandlerCallable with t.Any parameter",
+      "Identified that Callable[[Exception], ResponseReturnValue] is not compatible with Callable[[t.Any], ResponseReturnValue] due to contravariance",
+      "Root cause is the deliberate use of t.Any to avoid other type checking issues, but this breaks proper exception type annotations"
+    ]
+  },
+  "tool_calls_used": 7,
+  "budget_exhausted": false,
+  "input_tokens": 26557,
+  "output_tokens": 1447,
+  "tool_trace": [
+    {
+      "tool": "search_code",
+      "input": {
+        "query": "errorhandler.*Exception.*ResponseReturnValue",
+        "file_glob": "*.py"
+      },
+      "output_preview": "[]",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "search_code",
+      "input": {
+        "query": "ErrorHandlerCallable",
+        "file_glob": "*.py"
+      },
+      "output_preview": "[\n {\n  \"file\": \"src/flask/sansio/scaffold.py\",\n  \"line\": 30,\n  \"text\": \"T_error_handler = t.TypeVar(\\\"T_error_handler\\\", bound=ft.ErrorHandlerCallable)\"\n },\n {\n  \"file\": \"src/flask/sansio/scaffold.py\",\n  \"line\": 125,\n  \"text\": \"dict[int | None, dict[type[Exception], ft.ErrorHandlerCallable]],\"\n },\n {\n  \"file\": \"src/flask/sansio/scaffold.py\",\n  \"line\": 645,\n  \"text\": \"f: ft.ErrorHandlerCallable,\"\n ",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "search_code",
+      "input": {
+        "query": "register_error_handler",
+        "file_glob": "*.py"
+      },
+      "output_preview": "[\n {\n  \"file\": \"tests/test_blueprints.py\",\n  \"line\": 64,\n  \"text\": \"blue.register_error_handler(MyFunctionException, my_function_exception_handler)\"\n },\n {\n  \"file\": \"tests/test_user_error_handler.py\",\n  \"line\": 20,\n  \"text\": \"app.register_error_handler(CustomException(), None)\"\n },\n {\n  \"file\": \"tests/test_user_error_handler.py\",\n  \"line\": 25,\n  \"text\": \"app.register_error_handler(list, None)\"\n }",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "read_file",
+      "input": {
+        "path": "src/flask/typing.py"
+      },
+      "output_preview": "1\tfrom __future__ import annotations\n2\t\n3\timport collections.abc as cabc\n4\timport typing as t\n5\t\n6\tif t.TYPE_CHECKING:  # pragma: no cover\n7\t    from _typeshed.wsgi import WSGIApplication  # noqa: F401\n8\t    from werkzeug.datastructures import Headers  # noqa: F401\n9\t    from werkzeug.sansio.response import Response  # noqa: F401\n10\t\n11\t# The possible types that are directly convertible or are a R",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "read_file",
+      "input": {
+        "path": "src/flask/sansio/scaffold.py",
+        "start_line": 620,
+        "end_line": 680
+      },
+      "output_preview": "620\t\n621\t        .. versionadded:: 0.7\n622\t            Use :meth:`register_error_handler` instead of modifying\n623\t            :attr:`error_handler_spec` directly, for application wide error\n624\t            handlers.\n625\t\n626\t        .. versionadded:: 0.7\n627\t           One can now additionally also register custom exception types\n628\t           that do not necessarily have to be a subclass of the",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "read_file",
+      "input": {
+        "path": "src/flask/sansio/scaffold.py",
+        "start_line": 600,
+        "end_line": 640
+      },
+      "output_preview": "600\t    ) -> t.Callable[[T_error_handler], T_error_handler]:\n601\t        \"\"\"Register a function to handle errors by code or exception class.\n602\t\n603\t        A decorator that is used to register a function given an\n604\t        error code.  Example::\n605\t\n606\t            @app.errorhandler(404)\n607\t            def page_not_found(error):\n608\t                return 'This page does not exist', 404\n609\t",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "read_file",
+      "input": {
+        "path": "src/flask/sansio/scaffold.py",
+        "start_line": 595,
+        "end_line": 610
+      },
+      "output_preview": "595\t        return f\n596\t\n597\t    @setupmethod\n598\t    def errorhandler(\n599\t        self, code_or_exception: type[Exception] | int\n600\t    ) -> t.Callable[[T_error_handler], T_error_handler]:\n601\t        \"\"\"Register a function to handle errors by code or exception class.\n602\t\n603\t        A decorator that is used to register a function given an\n604\t        error code.  Example::\n605\t\n606\t         ",
+      "is_error": false,
+      "cached": false
+    }
+  ]
+}

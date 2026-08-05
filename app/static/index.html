@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Repo Triage Agent</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <nav class="topnav">
+    <span class="brand">Repo Triage Agent</span>
+    <a href="/" data-path="/">Triage</a>
+    <a href="/eval" data-path="/eval">Eval</a>
+    <a href="/history" data-path="/history">History</a>
+    <span class="spacer"></span>
+    <button id="theme-toggle" title="Toggle theme">🌙</button>
+  </nav>
+
+  <div class="page">
+    <h1>Triage a GitHub issue</h1>
+    <p class="subtitle">The agent investigates the repo live — watch the tool calls below as it works.</p>
+
+    <div class="card">
+      <form class="triage-form" id="triage-form">
+        <div>
+          <label for="issue_url">Issue URL</label>
+          <input type="url" id="issue_url" required placeholder="https://github.com/owner/repo/issues/123" />
+        </div>
+        <div class="row">
+          <div>
+            <label for="repo_url">Repo URL <span style="font-weight:400">(optional — inferred from issue URL)</span></label>
+            <input type="url" id="repo_url" placeholder="https://github.com/owner/repo" />
+          </div>
+        </div>
+        <button type="submit" class="primary" id="submit-btn">Triage</button>
+      </form>
+    </div>
+
+    <div id="status-line" style="display:none" class="card">
+      <span class="spinner"></span><span id="status-text">Starting…</span>
+    </div>
+
+    <div id="trace-section" style="display:none">
+      <h2>Live trace</h2>
+      <div class="trace-panel" id="trace-panel"></div>
+    </div>
+
+    <div id="result-section" style="display:none">
+      <h2>Report</h2>
+      <div id="result-container"></div>
+    </div>
+
+    <div id="error-section" style="display:none">
+      <h2>Error</h2>
+      <div class="error-box" id="error-box"></div>
+    </div>
+  </div>
+
+  <script src="/static/shared.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

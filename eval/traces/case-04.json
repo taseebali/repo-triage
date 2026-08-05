@@ -1,0 +1,104 @@
+{
+  "case_id": "case-04",
+  "issue_url": "https://github.com/urllib3/urllib3/issues/5059",
+  "report": {
+    "likely_root_cause": "Timeout validation is not happening early enough in the urlopen method before a connection is acquired from the pool. When an invalid timeout string is passed with block=True, the connection gets acquired from the pool but then the invalid timeout causes an error during operation, which when returned to a full pool raises FullPoolError instead of the expected ValueError.",
+    "affected_files": [
+      "src/urllib3/connectionpool.py"
+    ],
+    "suggested_fix_approach": "Move timeout validation to occur at the very beginning of the urlopen method, before acquiring a connection from the pool. This ensures that invalid timeout values are caught and raise ValueError immediately, before any connection pool operations occur.",
+    "confidence": "high",
+    "reasoning_trace": [
+      "Found test test_urlopen_invalid_timeout_raises_value_error which expects ValueError when passing string timeout with block=True",
+      "Found changelog entry 5059.bugfix.rst that explicitly states 'Fixed HTTPConnectionPool.urlopen raising a misleading FullPoolError'",
+      "Located FullPoolError being raised in connectionpool.py line 322 when putting connection back to a full pool",
+      "Analyzed the pool lifecycle: connection acquired -> request processing -> connection returned",
+      "Concluded that invalid timeout validation must occur after pool acquire but should occur before to prevent FullPoolError"
+    ]
+  },
+  "tool_calls_used": 8,
+  "budget_exhausted": true,
+  "input_tokens": 20232,
+  "output_tokens": 1474,
+  "tool_trace": [
+    {
+      "tool": "search_code",
+      "input": {
+        "query": "FullPoolError"
+      },
+      "output_preview": "[\n {\n  \"file\": \"CHANGES.rst\",\n  \"line\": 425,\n  \"text\": \"* Added ``FullPoolError`` which is raised when ``PoolManager(block=True)`` and a connection is returned to a full pool (`#2197 <https://github.com/urllib3/urllib3/issues/2197>`__).\"\n },\n {\n  \"file\": \"changelog/5059.bugfix.rst\",\n  \"line\": 1,\n  \"text\": \"Fixed ``HTTPConnectionPool.urlopen`` raising a misleading ``FullPoolError``\"\n },\n {\n  \"file\"",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "search_code",
+      "input": {
+        "query": "Timeout value connect was"
+      },
+      "output_preview": "[\n {\n  \"file\": \"test/test_connectionpool.py\",\n  \"line\": 329,\n  \"text\": \"match=\\\"Timeout value connect was 1, but it must be an int, float or None\\\",\"\n }\n]",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "search_code",
+      "input": {
+        "query": "timeout validation|must be an int, float or None"
+      },
+      "output_preview": "[\n {\n  \"file\": \"test/test_connectionpool.py\",\n  \"line\": 329,\n  \"text\": \"match=\\\"Timeout value connect was 1, but it must be an int, float or None\\\",\"\n }\n]",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "read_file",
+      "input": {
+        "path": "src/urllib3/connectionpool.py",
+        "start_line": 310,
+        "end_line": 340
+      },
+      "output_preview": "310\t                self.pool.put(conn, block=False)\n311\t                return  # Everything is dandy, done.\n312\t            except AttributeError:\n313\t                # self.pool is None.\n314\t                pass\n315\t            except queue.Full:\n316\t                # Connection never got put back into the pool, close it.\n317\t                if conn:\n318\t                    conn.close()\n319\t\n32",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "read_file",
+      "input": {
+        "path": "test/test_connectionpool.py",
+        "start_line": 305,
+        "end_line": 335
+      },
+      "output_preview": "305\t    def test_put_conn_when_pool_is_full_blocking(self) -> None:\n306\t        \"\"\"\n307\t        If maxsize = n and we _put_conn n + 1 conns, the n + 1th conn will\n308\t        cause a FullPoolError.\n309\t        \"\"\"\n310\t        with HTTPConnectionPool(host=\"localhost\", maxsize=1, block=True) as pool:\n311\t            conn1 = pool._get_conn()\n312\t            conn2 = pool._new_conn()\n313\t\n314\t         ",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "search_code",
+      "input": {
+        "query": "def urlopen",
+        "file_glob": "connectionpool.py"
+      },
+      "output_preview": "[\n {\n  \"file\": \"src/urllib3/connectionpool.py\",\n  \"line\": 592,\n  \"text\": \"def urlopen(  # type: ignore[override]\"\n }\n]",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "search_code",
+      "input": {
+        "query": "Timeout value connect was",
+        "file_glob": "*.py"
+      },
+      "output_preview": "[\n {\n  \"file\": \"test/test_connectionpool.py\",\n  \"line\": 329,\n  \"text\": \"match=\\\"Timeout value connect was 1, but it must be an int, float or None\\\",\"\n }\n]",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "search_code",
+      "input": {
+        "query": "must be an int, float or None",
+        "file_glob": "*.py"
+      },
+      "output_preview": "[\n {\n  \"file\": \"test/test_connectionpool.py\",\n  \"line\": 329,\n  \"text\": \"match=\\\"Timeout value connect was 1, but it must be an int, float or None\\\",\"\n }\n]",
+      "is_error": false,
+      "cached": false
+    }
+  ]
+}

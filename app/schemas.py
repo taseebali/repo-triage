@@ -27,3 +27,6 @@ class TriageResponse(TriageReport):
     """Report plus run metadata the eval script needs (avg tool calls per case)."""
 
     tool_calls_used: int
+    budget_exhausted: bool = False
+    input_tokens: int = 0
+    output_tokens: int = 0

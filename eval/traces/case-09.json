@@ -1,0 +1,111 @@
+{
+  "case_id": "case-09",
+  "issue_url": "https://github.com/encode/httpcore/issues/822",
+  "report": {
+    "likely_root_cause": "The pool timeout only applies to waiting for a connection from the queue (wait_for_connection), but when a ConnectionNotAvailable exception occurs due to another request stealing the connection, the code retries the entire operation with the same timeout without resetting the timeout timer. This causes the while loop at lines 224-246 in connection_pool.py to retry indefinitely without ever raising a PoolTimeout when the timeout value has already been consumed.",
+    "affected_files": [
+      "httpcore/_async/connection_pool.py",
+      "httpcore/_sync/connection_pool.py"
+    ],
+    "suggested_fix_approach": "Instead of using a single pool timeout value for each wait_for_connection call, track the elapsed time from the initial request and pass a remaining timeout to each subsequent wait_for_connection call. This way, when ConnectionNotAvailable is caught and retried, the pool timeout will eventually expire across the entire retry loop rather than resetting for each attempt.",
+    "confidence": "high",
+    "reasoning_trace": [
+      "Found the core issue: In connection_pool.py lines 224-246, there's a while True loop that retries when ConnectionNotAvailable is caught",
+      "The pool timeout is retrieved once at line 216: timeout = timeouts.get('pool', None)",
+      "This timeout is passed to wait_for_connection at line 232, which handles the timeout correctly",
+      "However, when ConnectionNotAvailable is caught at line 239, the connection is cleared and the loop retries",
+      "The problem is that each retry in the while loop calls wait_for_connection with the original timeout value, not the remaining timeout",
+      "If multiple ConnectionNotAvailable exceptions occur due to race conditions (as described in the issue where requests steal connections), the timeout never expires because it's reset on each iteration",
+      "This creates the infinite loop scenario described: waiting \u2192 gets connection \u2192 connection stolen \u2192 ConnectionNotAvailable \u2192 retry with same timeout \u2192 repeat indefinitely"
+    ]
+  },
+  "tool_calls_used": 8,
+  "budget_exhausted": true,
+  "input_tokens": 33991,
+  "output_tokens": 1282,
+  "tool_trace": [
+    {
+      "tool": "search_code",
+      "input": {
+        "query": "AsyncHTTP11Connection.*handle_async_request",
+        "file_glob": "*.py"
+      },
+      "output_preview": "[]",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "search_code",
+      "input": {
+        "query": "ConnectionNotAvailable",
+        "file_glob": "*.py"
+      },
+      "output_preview": "[\n {\n  \"file\": \"httpcore/_exceptions.py\",\n  \"line\": 18,\n  \"text\": \"class ConnectionNotAvailable(Exception):\"\n },\n {\n  \"file\": \"httpcore/_async/http11.py\",\n  \"line\": 14,\n  \"text\": \"ConnectionNotAvailable,\"\n },\n {\n  \"file\": \"httpcore/_async/http11.py\",\n  \"line\": 78,\n  \"text\": \"raise ConnectionNotAvailable()\"\n },\n {\n  \"file\": \"httpcore/__init__.py\",\n  \"line\": 22,\n  \"text\": \"ConnectionNotAvailable,\"\n ",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "search_code",
+      "input": {
+        "query": "pool timeout",
+        "file_glob": "*.py"
+      },
+      "output_preview": "[\n {\n  \"file\": \"tests/_async/test_connection_pool.py\",\n  \"line\": 725,\n  \"text\": \"A pool timeout of 0 shouldn't raise a PoolTimeout if there's\"\n },\n {\n  \"file\": \"tests/_async/test_connection_pool.py\",\n  \"line\": 743,\n  \"text\": \"# Use a pool timeout of zero.\"\n },\n {\n  \"file\": \"tests/_async/test_connection_pool.py\",\n  \"line\": 750,\n  \"text\": \"# Two consecutive requests with a pool timeout of zero.\"\n },",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "read_file",
+      "input": {
+        "path": "httpcore/_async/http11.py",
+        "start_line": 70,
+        "end_line": 90
+      },
+      "output_preview": "70\t            )\n71\t\n72\t        async with self._state_lock:\n73\t            if self._state in (HTTPConnectionState.NEW, HTTPConnectionState.IDLE):\n74\t                self._request_count += 1\n75\t                self._state = HTTPConnectionState.ACTIVE\n76\t                self._expire_at = None\n77\t            else:\n78\t                raise ConnectionNotAvailable()\n79\t\n80\t        try:\n81\t            k",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "read_file",
+      "input": {
+        "path": "httpcore/_async/connection_pool.py",
+        "start_line": 230,
+        "end_line": 260
+      },
+      "output_preview": "230\t\n231\t                # Wait until this request has an assigned connection.\n232\t                connection = await pool_request.wait_for_connection(timeout=timeout)\n233\t\n234\t                try:\n235\t                    # Send the request on the assigned connection.\n236\t                    response = await connection.handle_async_request(\n237\t                        pool_request.request\n238\t    ",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "search_code",
+      "input": {
+        "query": "PoolTimeout",
+        "file_glob": "*.py"
+      },
+      "output_preview": "[\n {\n  \"file\": \"httpcore/_exceptions.py\",\n  \"line\": 49,\n  \"text\": \"class PoolTimeout(TimeoutException):\"\n },\n {\n  \"file\": \"httpcore/_synchronization.py\",\n  \"line\": 6,\n  \"text\": \"from ._exceptions import ExceptionMapping, PoolTimeout, map_exceptions\"\n },\n {\n  \"file\": \"httpcore/_synchronization.py\",\n  \"line\": 142,\n  \"text\": \"trio_exc_map: ExceptionMapping = {trio.TooSlowError: PoolTimeout}\"\n },\n {\n ",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "read_file",
+      "input": {
+        "path": "httpcore/_async/connection_pool.py",
+        "start_line": 200,
+        "end_line": 250
+      },
+      "output_preview": "200\t        \"\"\"\n201\t        Send an HTTP request, and return an HTTP response.\n202\t\n203\t        This is the core implementation that is called into by `.request()` or `.stream()`.\n204\t        \"\"\"\n205\t        scheme = request.url.scheme.decode()\n206\t        if scheme == \"\":\n207\t            raise UnsupportedProtocol(\n208\t                \"Request URL is missing an 'http://' or 'https://' protocol.\"\n2",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "search_code",
+      "input": {
+        "query": "wait_for_connection",
+        "file_glob": "*.py"
+      },
+      "output_preview": "[\n {\n  \"file\": \"httpcore/_async/connection_pool.py\",\n  \"line\": 31,\n  \"text\": \"async def wait_for_connection(\"\n },\n {\n  \"file\": \"httpcore/_async/connection_pool.py\",\n  \"line\": 232,\n  \"text\": \"connection = await pool_request.wait_for_connection(timeout=timeout)\"\n },\n {\n  \"file\": \"httpcore/_sync/connection_pool.py\",\n  \"line\": 31,\n  \"text\": \"def wait_for_connection(\"\n },\n {\n  \"file\": \"httpcore/_sync/c",
+      "is_error": false,
+      "cached": false
+    }
+  ]
+}

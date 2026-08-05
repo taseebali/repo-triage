@@ -8,6 +8,8 @@ code, not just in the prompt, so a runaway loop can't rack up API costs.
 
 import json
 import os
+from dataclasses import dataclass, field
+from typing import Callable, Optional
 
 import anthropic
 from pydantic import ValidationError
@@ -20,6 +22,10 @@ MAX_TOOL_CALLS = 8
 MAX_TOKENS = 8192
 # Safety bound on API round-trips (tool turns + final answer + format retry).
 MAX_ITERATIONS = MAX_TOOL_CALLS + 4
+# Handles 429/5xx/connection errors with exponential backoff automatically;
+# bumped above the SDK default (2) since a triage run is already paying for
+# a git clone, so it's worth tolerating a couple of extra transient blips.
+CLIENT_MAX_RETRIES = 4
 
 SYSTEM_PROMPT = """\
 You are a software triage agent. You are given a GitHub issue and read-only
@@ -54,6 +60,35 @@ class AgentError(Exception):
     pass
 
 
+@dataclass
+class ToolTraceEntry:
+    tool: str
+    input: dict
+    output_preview: str
+    is_error: bool
+    cached: bool = False
+
+
+@dataclass
+class AgentRunResult:
+    report: TriageReport
+    tool_calls_used: int
+    budget_exhausted: bool
+    input_tokens: int
+    output_tokens: int
+    tool_trace: list[ToolTraceEntry] = field(default_factory=list)
+
+
+# Adaptive thinking exists on Claude 4.6+ models; older tiers (e.g. Haiku 4.5)
+# reject the parameter, so only send it where supported.
+_ADAPTIVE_THINKING_PREFIXES = (
+    "claude-opus-4-6", "claude-opus-4-7", "claude-opus-4-8",
+    "claude-sonnet-4-6", "claude-sonnet-5", "claude-fable", "claude-mythos",
+)
+
+_TRACE_PREVIEW_CHARS = 400
+
+
 def _extract_json(text: str) -> dict:
     """Parse the model's final answer, tolerating stray prose or code fences."""
     start = text.find("{")
@@ -67,14 +102,24 @@ def _final_text(content) -> str:
     return "\n".join(block.text for block in content if block.type == "text")
 
 
+def _cache_key(name: str, args: dict) -> str:
+    return name + "|" + json.dumps(args, sort_keys=True)
+
+
 def run_triage(
     issue_title: str,
     issue_body: str,
     repo_path: str,
     max_tool_calls: int = MAX_TOOL_CALLS,
-) -> tuple[TriageReport, int]:
-    """Run the agent loop against a cloned repo. Returns (report, tool_calls_used)."""
-    client = anthropic.Anthropic()
+    on_event: Optional[Callable[[dict], None]] = None,
+) -> AgentRunResult:
+    """Run the agent loop against a cloned repo.
+
+    If on_event is given, it is called synchronously with a dict for each
+    tool_call/tool_result/final/error event — used to drive the SSE live
+    trace endpoint. It must not raise or block for long.
+    """
+    client = anthropic.Anthropic(max_retries=CLIENT_MAX_RETRIES)
     model = os.environ.get("ANTHROPIC_MODEL", DEFAULT_MODEL)
     tools = RepoTools(repo_path)
 
@@ -90,20 +135,38 @@ def run_triage(
     ]
 
     tool_calls_used = 0
+    budget_exhausted = False
     format_retry_done = False
+    input_tokens = 0
+    output_tokens = 0
+    tool_trace: list[ToolTraceEntry] = []
+    result_cache: dict[str, dict] = {}
+
+    def emit(event: dict) -> None:
+        if on_event is not None:
+            on_event(event)
 
     for _ in range(MAX_ITERATIONS):
         try:
             response = _create(client, model, max_tool_calls, messages)
         except anthropic.APIError as e:
+            emit({"type": "error", "message": str(e)})
             raise AgentError(f"Anthropic API error: {e}") from e
+
+        if response.usage is not None:
+            input_tokens += response.usage.input_tokens
+            output_tokens += response.usage.output_tokens
+
         if response.stop_reason == "tool_use":
             messages.append({"role": "assistant", "content": response.content})
             tool_results = []
             for block in response.content:
                 if block.type != "tool_use":
                     continue
+                args = dict(block.input)
+
                 if tool_calls_used >= max_tool_calls:
+                    budget_exhausted = True
                     tool_results.append(
                         {
                             "type": "tool_result",
@@ -114,12 +177,47 @@ def run_triage(
                         }
                     )
                     continue
+
+                emit({"type": "tool_call", "tool": block.name, "input": args})
                 tool_calls_used += 1
+
+                key = _cache_key(block.name, args)
+                cached = key in result_cache
+                if cached:
+                    outcome = dict(result_cache[key])
+                else:
+                    outcome = _execute(tools, block.name, args)
+                    result_cache[key] = outcome
+
+                preview = str(outcome.get("content", ""))[:_TRACE_PREVIEW_CHARS]
+                tool_trace.append(
+                    ToolTraceEntry(
+                        tool=block.name,
+                        input=args,
+                        output_preview=preview,
+                        is_error=bool(outcome.get("is_error")),
+                        cached=cached,
+                    )
+                )
+                emit(
+                    {
+                        "type": "tool_result",
+                        "tool": block.name,
+                        "preview": preview,
+                        "is_error": bool(outcome.get("is_error")),
+                        "cached": cached,
+                    }
+                )
+
+                content = outcome["content"]
+                if cached:
+                    content = "(duplicate call; cached result)\n" + content
                 tool_results.append(
                     {
                         "type": "tool_result",
                         "tool_use_id": block.id,
-                        **_execute(tools, block.name, dict(block.input)),
+                        "content": content,
+                        **({"is_error": True} if outcome.get("is_error") else {}),
                     }
                 )
             messages.append({"role": "user", "content": tool_results})
@@ -128,9 +226,10 @@ def run_triage(
         # Final (non-tool) response: parse and validate the JSON report.
         text = _final_text(response.content)
         try:
-            return TriageReport.model_validate(_extract_json(text)), tool_calls_used
+            report = TriageReport.model_validate(_extract_json(text))
         except (ValueError, ValidationError) as e:
             if format_retry_done:
+                emit({"type": "error", "message": f"invalid report twice: {e}"})
                 raise AgentError(f"model produced invalid report twice: {e}") from e
             format_retry_done = True
             messages.append({"role": "assistant", "content": response.content})
@@ -143,16 +242,21 @@ def run_triage(
                     ),
                 }
             )
+            continue
 
+        result = AgentRunResult(
+            report=report,
+            tool_calls_used=tool_calls_used,
+            budget_exhausted=budget_exhausted,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            tool_trace=tool_trace,
+        )
+        emit({"type": "final", "report": report.model_dump()})
+        return result
+
+    emit({"type": "error", "message": "exceeded maximum iterations"})
     raise AgentError("agent loop exceeded maximum iterations without a report")
-
-
-# Adaptive thinking exists on Claude 4.6+ models; older tiers (e.g. Haiku 4.5)
-# reject the parameter, so only send it where supported.
-_ADAPTIVE_THINKING_PREFIXES = (
-    "claude-opus-4-6", "claude-opus-4-7", "claude-opus-4-8",
-    "claude-sonnet-4-6", "claude-sonnet-5", "claude-fable", "claude-mythos",
-)
 
 
 def _create(client: anthropic.Anthropic, model: str, max_tool_calls: int, messages: list):

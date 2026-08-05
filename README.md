@@ -11,40 +11,58 @@ repository; it navigates it through tools the way an engineer would, and the eva
 scores its diagnoses against 10 real, already-fixed GitHub issues where the merged fix
 is known.
 
+v1 (the core agent loop, Docker, and the eval harness) is documented below. v2 adds
+backend hardening/eval rigor and a small web UI — see [v2scope.md](v2scope.md) for the
+full scope and what was deliberately deferred.
+
 ## Architecture
 
 ```
-User (curl / simple client)
-        |
-        v
-  FastAPI endpoint  POST /triage          app/main.py
-        |
-        |  fetch issue text (GitHub REST) + git clone --depth 1 into a temp dir
-        v                                  app/github_client.py
-  Agent Orchestrator                       app/agent_loop.py
-        |
-        |--- tool: list_files(path, max_depth)     \
-        |--- tool: search_code(query, file_glob)    }  app/tools.py (ripgrep-backed,
-        |--- tool: read_file(path, start, end)     /   sandboxed to the cloned repo)
-        v
-  Claude (Anthropic Messages API, tool use) — plans, calls tools, iterates,
-        |   stops when confident (hard cap: 8 tool calls, enforced in code)
-        v
-  Structured JSON report -> returned to caller + logged to logs/
+Browser (/, /eval, /history)  ---\
+curl / API client  ---------------+--> FastAPI            app/main.py
+                                        |  POST /triage          (JSON, used by eval/API clients)
+                                        |  POST /triage/stream   (SSE, drives the live trace UI)
+                                        |  GET  /healthz, /api/eval/results, /api/reports*
+                                        |
+                                        |  fetch issue text (GitHub REST) + git clone --depth 1
+                                        v                                  app/github_client.py
+                                  Agent Orchestrator                      app/agent_loop.py
+                                        |
+                                        |--- tool: list_files(path, max_depth, offset)   \
+                                        |--- tool: search_code(query, file_glob)          }  app/tools.py
+                                        |--- tool: read_file(path, start, end)           /   (ripgrep-backed,
+                                        v                                                     sandboxed)
+                                  Claude (Anthropic Messages API, tool use) — plans, calls tools,
+                                        |   iterates, stops when confident (hard cap: 8 tool
+                                        |   calls, enforced in code; on_event callback feeds
+                                        |   the SSE live-trace stream)
+                                        v
+                                  Structured JSON report -> returned to caller + logged to logs/
 ```
 
 Key design decisions:
 
 - **The model navigates, it doesn't ingest.** Tools return bounded slices (max 400
-  lines per read, capped search results, depth-limited listings), keeping token costs
-  sane on large repos.
+  lines per read — reports total length and whether it hit EOF so the model knows to
+  page further — capped/paginated search and listing results), keeping token costs sane
+  on large repos.
 - **Sandboxed tools.** Every model-supplied path is resolved and verified to stay inside
   the cloned repo's temp directory (path-traversal guard, `.git` excluded).
 - **Cost-bounded loop.** The 8-tool-call budget is enforced in code, not just in the
   prompt; once exhausted, further tool requests get an error result telling the model to
-  produce its final report.
+  produce its final report, and the response says whether the budget was hit
+  (`budget_exhausted`) so a "ran out of budget" result isn't confused with a genuinely
+  low-confidence one. Exact duplicate tool calls within a run are served from a cache
+  instead of re-shelling out, without loosening the call-count budget.
 - **Validated output.** The final response is parsed and validated against a Pydantic
   schema, with one format-repair retry if the model returns malformed JSON.
+- **Resilient by default.** The Anthropic SDK's retry/backoff is used as-is (bumped to 4
+  attempts) rather than reimplemented; `github_client.py` gets its own small retry for
+  transient network/5xx failures (never for 4xx — a bad URL retrying won't help).
+  `/triage` and `/triage/stream` share a `threading.Semaphore` concurrency cap
+  (`MAX_CONCURRENT_TRIAGE`, default 3) so parallel requests can't pile up unbounded
+  clones and API calls, and the container fails fast at startup if `ANTHROPIC_API_KEY`
+  is missing rather than on the first request.
 
 ## Running it
 
@@ -55,6 +73,9 @@ cp .env.example .env      # then fill in ANTHROPIC_API_KEY (GITHUB_TOKEN optiona
 docker build -t repo-triage-agent .
 docker run --rm --env-file .env -p 8000:8000 repo-triage-agent
 ```
+
+Then open `http://localhost:8000/` for the web UI (triage form with a live tool-call
+trace), `/eval` for the eval dashboard, and `/history` for past runs.
 
 ### Locally
 
@@ -86,62 +107,97 @@ curl -s http://localhost:8000/triage \
     "Read the Undefined class in src/jinja2/runtime.py and found dunder fail hooks with no __contains__",
     "Confirmed `in` falls back to __iter__, matching the reported TypeError"
   ],
-  "tool_calls_used": 4
+  "tool_calls_used": 4,
+  "budget_exhausted": false,
+  "input_tokens": 18342,
+  "output_tokens": 611
 }
 ```
 
-(`repo_url` is optional — it is inferred from the issue URL. `tool_calls_used` is run
-metadata used by the eval harness.)
+(`repo_url` is optional — it is inferred from the issue URL. Everything from
+`tool_calls_used` on is run metadata, not part of the diagnosis itself.)
+
+For a live view of the agent working, `POST /triage/stream` with the same body returns
+an SSE stream of `status` / `tool_call` / `tool_result` events, ending in `complete`
+(full response, same shape as above) or `error` — this is what the `/` web page uses.
+
+### Web UI and API surface
+
+| Route | What it does |
+|---|---|
+| `GET /` | Triage form; submits to `/triage/stream` and renders the live trace + report card |
+| `GET /eval` | Reads `eval/results.json` and renders the summary table, confidence calibration, and a per-case chart |
+| `GET /history` | Lists past `/triage` runs from `logs/`, newest first; click to expand |
+| `GET /healthz` | Liveness check |
+| `GET /api/eval/results`, `GET /api/reports`, `GET /api/reports/{filename}` | Read-only JSON APIs backing the two dashboard pages |
 
 ## Evaluation
 
 The eval set ([eval/eval_set.json](eval/eval_set.json)) contains 10 real, closed bug
 issues from mid-size Python repos (httpie/cli, pallets/flask, pallets/click,
-psf/requests, pallets/jinja). Every case's ground truth was verified against the merged
-PR that closed the issue — each entry's `verification_note` links to that PR.
+psf/requests, urllib3/urllib3, encode/httpcore). Every case's ground truth was verified
+against the actual merged PR that closed the issue — each entry's `verification_note`
+links to that PR and, where the repo has since reorganized its layout, both the
+historical and current file paths are accepted.
 
-Run it (needs `ANTHROPIC_API_KEY`; runs the agent in-process against all 10 cases):
+Run it (needs `ANTHROPIC_API_KEY`):
 
 ```bash
-python -m eval.run_eval
+python -m eval.run_eval                                    # full run, default model
+python -m eval.run_eval --limit 3                           # first 3 cases only
+python -m eval.run_eval --model claude-opus-4-8 --output eval/results-opus.md
+python -m eval.run_eval --workers 1                          # disable parallelism
 ```
 
-It writes [eval/results.md](eval/results.md) with:
+Cases run concurrently (`--workers`, default 4) and repos shared by multiple cases are
+cloned once and reused. It writes:
+
+- `eval/results.md` / `eval/results.json` — the metrics below, machine-readable JSON
+  feeding the `/eval` dashboard.
+- `eval/traces/<case-id>.json` — the full tool-call trace per case (not just the final
+  report), for later inspection.
 
 | Metric | Meaning |
 |---|---|
 | File-match rate | Agent named at least one file the real fix touched (basename-tolerant, since repos reorganize between the fix and current HEAD) |
-| Root-cause match rate | LLM-judged yes/no: does the diagnosis match the known root cause? |
-| Avg tool calls / case | Investigation cost per issue |
+| Root-cause match rate | LLM-judged yes/no against a rubric (same causal mechanism, not just similar wording); the judge's one-line justification is included per case |
+| Confidence calibration | File-match / root-cause rates broken out by the agent's own `high`/`medium`/`low` confidence — checks whether that self-report is actually trustworthy |
+| Avg tool calls / case, tokens, est. cost | Investigation cost per issue (pricing table in `run_eval.py` is approximate — check current rates before trusting it for budgeting) |
 
 ### Results
 
-Full run of all 10 cases (model: `claude-haiku-4-5`, tool-call cap 8, July 2026):
+Full run of all 10 cases (model: `claude-haiku-4-5`, 4-way parallel, July 2026):
 
 | Metric | Value |
 |---|---|
 | File-match rate | **90%** |
-| Root-cause match rate | **70%** |
-| Avg tool calls / case | **7.4** |
+| Root-cause match rate | **40%** |
+| Avg tool calls / case | **7.9** |
+| Total tokens (in / out) | 373,323 / 19,214 |
+| Est. total cost | $0.4693 |
 
-| Case | File match | Root cause | Tool calls | Confidence | Time (s) |
-|---|---|---|---|---|---|
-| case-01 (httpie #1285) | ❌ | ✅ | 8 | medium | 21.5 |
-| case-02 (flask #4295) | ✅ | ❌ | 8 | high | 23.8 |
-| case-03 (flask #3776) | ✅ | ✅ | 8 | high | 18.1 |
-| case-04 (flask #2267) | ✅ | ❌ | 8 | medium | 23.6 |
-| case-05 (click #3502) | ✅ | ✅ | 8 | high | 24.0 |
-| case-06 (click #3487) | ✅ | ✅ | 7 | medium | 25.9 |
-| case-07 (click #3458) | ✅ | ✅ | 8 | high | 23.2 |
-| case-08 (requests #6027) | ✅ | ❌ | 8 | medium | 15.5 |
-| case-09 (jinja #843) | ✅ | ✅ | 5 | high | 16.8 |
-| case-10 (jinja #1198) | ✅ | ✅ | 6 | high | 20.1 |
+**Confidence calibration** — does the agent's self-reported confidence predict correctness?
 
-Full per-case diagnoses: [eval/results.md](eval/results.md). Notable: on the two
-oldest cases the repo has evolved since the fix — the agent analyzes current HEAD,
-so e.g. on case-06 it correctly observed the bug is already fixed in the current
-code. Root-cause misses were judged against the known fix; the agent's alternate
-hypotheses were plausible but not what the maintainers actually changed.
+| Confidence | n | File-match rate | Root-cause match rate |
+|---|---|---|---|
+| high | 8 | 100% | 50% |
+| medium | 2 | 50% | 0% |
+
+High confidence does correlate with a better file-match rate here, but even "high"
+confidence root-cause diagnoses are only right half the time — the self-reported
+confidence is a weak signal for whether the *causal explanation* is correct, even
+though it tracks whether the agent found the *right file*.
+
+The root-cause rate (40%) is markedly stricter than the earlier v1 result (70%) on the
+same kind of workload — that drop is the rubric judge working as designed (v2scope.md
+item A2): the old judge accepted any diagnosis that sounded plausible for the reported
+symptom, while the new one requires the same causal mechanism, not just a theory that
+also happens to fit. Several cases show this clearly in the full diagnoses
+([eval/results.md](eval/results.md)) — e.g. case-08 blamed an `http.client` header
+issue where the real bug was in proxy-URL credential parsing: a plausible story for a
+407 error, but not what the maintainers actually fixed.
+
+Full per-case results, diagnoses, and judge justifications: [eval/results.md](eval/results.md).
 
 ## Repository layout
 
@@ -149,21 +205,29 @@ hypotheses were plausible but not what the maintainers actually changed.
 ├── Dockerfile
 ├── requirements.txt
 ├── .env.example
+├── v2scope.md                # v2 plan: what shipped, what was deliberately deferred
+├── .github/workflows/ci.yml  # runs the test suite on push/PR
 ├── app/
-│   ├── main.py              # FastAPI app, POST /triage endpoint
-│   ├── agent_loop.py        # core agent orchestration loop (tool-use protocol)
-│   ├── tools.py             # list_files / search_code / read_file, sandboxed
-│   ├── github_client.py     # issue fetch + shallow clone into temp dir
-│   └── schemas.py           # Pydantic request/response models
+│   ├── main.py               # FastAPI app: /triage, /triage/stream (SSE), web UI, read-only APIs
+│   ├── agent_loop.py         # core agent orchestration loop (tool-use protocol)
+│   ├── tools.py               # list_files / search_code / read_file, sandboxed
+│   ├── github_client.py      # issue fetch + shallow clone into temp dir, with retries
+│   ├── schemas.py             # Pydantic request/response models
+│   └── static/                 # web UI: index/eval/history pages, shared CSS/JS, no build step
 ├── eval/
-│   ├── eval_set.json        # 10 verified test cases
-│   ├── run_eval.py          # runs the agent over the eval set, writes results.md
-│   └── results.md           # generated eval results table
+│   ├── eval_set.json          # 10 verified test cases
+│   ├── run_eval.py            # runs the agent over the eval set, writes results.md/.json
+│   ├── results.md / results.json  # generated eval output
+│   └── traces/                # generated per-case tool-call traces
 └── tests/
-    └── test_tools.py        # unit tests for the tool layer (stdlib unittest)
+    ├── test_tools.py          # unit tests for the tool layer
+    ├── test_github_client.py  # unit tests for URL parsing + retry behavior (mocked)
+    ├── test_agent_loop.py     # unit tests for the agent loop (mocked Anthropic client)
+    └── test_main.py           # FastAPI integration tests (mocked agent/github layers)
 ```
 
-Run the unit tests: `python -m unittest discover -s tests`
+Run the unit tests: `python -m unittest discover -s tests` (also runs in CI on every
+push/PR — see `.github/workflows/ci.yml`).
 
 ## What I'd build next
 
@@ -171,6 +235,9 @@ Run the unit tests: `python -m unittest discover -s tests`
   needs too many iterations to localize the fault.
 - **Multi-turn clarifying questions** when the issue text is ambiguous or missing
   reproduction steps.
-- **Auto-generated fix drafts** — the agent currently diagnoses only; a v2 could propose
-  a patch and open a draft PR.
-- **A small web UI** for pasting an issue URL and watching the tool-call trace live.
+- **Auto-generated fix drafts** — the agent currently diagnoses only; a future version
+  could propose a patch and open a draft PR.
+- **Multi-model eval comparison** — `run_eval.py --model` already supports running the
+  same 10 cases on different models; actually running and tabulating a Haiku-vs-Opus
+  comparison is a natural next step (deliberately not done automatically — see
+  v2scope.md — since it spends real API credit each time).

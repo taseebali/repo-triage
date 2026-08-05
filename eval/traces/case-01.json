@@ -1,0 +1,102 @@
+{
+  "case_id": "case-01",
+  "issue_url": "https://github.com/httpie/cli/issues/1285",
+  "report": {
+    "likely_root_cause": "The tokenize() function in parse.py incorrectly handles escaped backslashes followed by non-special characters. When encountering '\\\\8', it fails to properly recognize and preserve the escaped backslash as a literal character in the final key.",
+    "affected_files": [
+      "httpie/cli/nested_json/parse.py"
+    ],
+    "suggested_fix_approach": "Modify the tokenize() function's backslash handling logic (lines 167-173) to properly count and preserve literal backslashes. When a backslash is followed by another backslash, it should be treated as an escaped backslash, resulting in one literal backslash in the output, not two.",
+    "confidence": "high",
+    "reasoning_trace": [
+      "User reports that 'foo[\\\\8]=bar' produces {\"foo\": {\"8\": \"bar\"}} but should produce {\"foo\": {\"\\\\8\": \"bar\"}}",
+      "Identified the nested JSON parsing code in httpie/cli/nested_json/parse.py as responsible for handling bracket notation with escaping",
+      "Examined tokenize() function which handles backslash escaping logic (lines 167-173)",
+      "Found that when a backslash is followed by SPECIAL_CHARS, it increments a counter but doesn't properly handle the case where we need to preserve literal backslashes in the output",
+      "The current logic appends escaped characters to buffer and increments backslash counter only for special characters, but doesn't properly reconstruct escaped backslashes as literal characters in the final token value"
+    ]
+  },
+  "tool_calls_used": 8,
+  "budget_exhausted": false,
+  "input_tokens": 66327,
+  "output_tokens": 2323,
+  "tool_trace": [
+    {
+      "tool": "search_code",
+      "input": {
+        "query": "backslash escape",
+        "file_glob": "*.py"
+      },
+      "output_preview": "[]",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "list_files",
+      "input": {
+        "path": ".",
+        "max_depth": 2
+      },
+      "output_preview": "[\n \".github/\",\n \".github/ISSUE_TEMPLATE/\",\n \".github/workflows/\",\n \".github/dependabot.yml\",\n \"docs/\",\n \"docs/contributors/\",\n \"docs/installation/\",\n \"docs/packaging/\",\n \"docs/config.json\",\n \"docs/httpie-animation.gif\",\n \"docs/httpie-logo.svg\",\n \"docs/markdownlint.rb\",\n \"docs/README.md\",\n \"docs/stardust.png\",\n \"extras/\",\n \"extras/man/\",\n \"extras/packaging/\",\n \"extras/profiling/\",\n \"extras/scripts/",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "search_code",
+      "input": {
+        "query": "foo\\[.*\\]",
+        "file_glob": "*.py"
+      },
+      "output_preview": "[\n {\n  \"file\": \"tests/test_json.py\",\n  \"line\": 263,\n  \"text\": \"r'foo[bar][\\\\[baz\\\\]]:=4',\"\n },\n {\n  \"file\": \"tests/test_json.py\",\n  \"line\": 266,\n  \"text\": \"'foo[bar]': {'baz': 1},\"\n },\n {\n  \"file\": \"tests/test_json.py\",\n  \"line\": 267,\n  \"text\": \"'foo[bar][baz]': 3,\"\n },\n {\n  \"file\": \"tests/test_json.py\",\n  \"line\": 293,\n  \"text\": \"'foo[bar][5][]:=5',\"\n },\n {\n  \"file\": \"tests/test_json.py\",\n  \"line\"",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "search_code",
+      "input": {
+        "query": "nested.*json|parse.*request|RequestItems",
+        "file_glob": "*.py"
+      },
+      "output_preview": "[\n {\n  \"file\": \"httpie/client.py\",\n  \"line\": 19,\n  \"text\": \"from .cli.nested_json import unwrap_top_level_list_if_needed\"\n },\n {\n  \"file\": \"httpie/cli/argparser.py\",\n  \"line\": 26,\n  \"text\": \"from .requestitems import RequestItems\"\n },\n {\n  \"file\": \"httpie/cli/argparser.py\",\n  \"line\": 455,\n  \"text\": \"request_items = RequestItems.from_args(\"\n },\n {\n  \"file\": \"httpie/core.py\",\n  \"line\": 14,\n  \"text\":",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "read_file",
+      "input": {
+        "path": "httpie/cli/nested_json"
+      },
+      "output_preview": "tool error: not a file: 'httpie/cli/nested_json'",
+      "is_error": true,
+      "cached": false
+    },
+    {
+      "tool": "list_files",
+      "input": {
+        "path": "httpie/cli/nested_json",
+        "max_depth": 2
+      },
+      "output_preview": "[\n \"httpie/cli/nested_json/__init__.py\",\n \"httpie/cli/nested_json/errors.py\",\n \"httpie/cli/nested_json/interpret.py\",\n \"httpie/cli/nested_json/parse.py\",\n \"httpie/cli/nested_json/tokens.py\"\n]",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "read_file",
+      "input": {
+        "path": "httpie/cli/nested_json/parse.py"
+      },
+      "output_preview": "1\tfrom typing import Iterator\n2\t\n3\tfrom .errors import NestedJSONSyntaxError\n4\tfrom .tokens import (\n5\t    EMPTY_STRING,\n6\t    BACKSLASH,\n7\t    TokenKind,\n8\t    OPERATORS,\n9\t    SPECIAL_CHARS,\n10\t    LITERAL_TOKENS,\n11\t    Token,\n12\t    PathAction,\n13\t    Path,\n14\t)\n15\t\n16\t\n17\t__all__ = [\n18\t    'parse',\n19\t    'assert_cant_happen',\n20\t]\n21\t\n22\t\n23\tdef parse(source: str) -> Iterator[Path]:\n24\t    ",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "read_file",
+      "input": {
+        "path": "httpie/cli/nested_json/tokens.py"
+      },
+      "output_preview": "1\tfrom enum import Enum, auto\n2\tfrom typing import NamedTuple, Union, Optional, List\n3\t\n4\tEMPTY_STRING = ''\n5\tHIGHLIGHTER = '^'\n6\tOPEN_BRACKET = '['\n7\tCLOSE_BRACKET = ']'\n8\tBACKSLASH = '\\\\'\n9\t\n10\t\n11\tclass TokenKind(Enum):\n12\t    TEXT = auto()\n13\t    NUMBER = auto()\n14\t    LEFT_BRACKET = auto()\n15\t    RIGHT_BRACKET = auto()\n16\t    PSEUDO = auto()  # Not a real token, use when representing location",
+      "is_error": false,
+      "cached": false
+    }
+  ]
+}

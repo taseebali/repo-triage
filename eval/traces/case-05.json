@@ -1,0 +1,109 @@
+{
+  "case_id": "case-05",
+  "issue_url": "https://github.com/pallets/click/issues/3502",
+  "report": {
+    "likely_root_cause": "Commit #3126 attempted to change the Fish completion separator from comma (,) to newline (\\n), but Fish shell's command substitution flattens newlines, breaking the parsing. The current code at line 193 of _SOURCE_FISH template uses a comma separator which is incompatible with multi-line help text that contains newlines.",
+    "affected_files": [
+      "src/click/shell_completion.py"
+    ],
+    "suggested_fix_approach": "The fix involves two parts: (1) ensure the Fish script template continues to use a delimiter that survives command substitution (comma or tab), and (2) in the FishComplete.format_completion() method, properly escape or encode newlines in help text so they don't interfere with the line-based parsing of the response. The version 8.4.2 change already escapes newlines as \\\\n in help text, so the template and format method need to be consistent.",
+    "confidence": "high",
+    "reasoning_trace": [
+      "Found the _SOURCE_FISH template at line 187-207 using 'string split \",\"' on line 193",
+      "Located FishComplete class at line 484 with format_completion method at lines 504-518",
+      "Observed that format_completion returns comma-separated type,value pairs with optional tab-separated help text",
+      "Noted the version 8.4.2 comment indicating newlines were escaped as \\\\n in help text (line 515)",
+      "Confirmed the issue: commit attempted to use \\n as separator, but Fish flattens newlines in command substitution, breaking the script",
+      "The current implementation properly escapes help text newlines but the issue describes an earlier broken attempt to use \\n as separator"
+    ]
+  },
+  "tool_calls_used": 8,
+  "budget_exhausted": true,
+  "input_tokens": 41901,
+  "output_tokens": 1805,
+  "tool_trace": [
+    {
+      "tool": "search_code",
+      "input": {
+        "query": "fish completion",
+        "file_glob": "*.py"
+      },
+      "output_preview": "[]",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "search_code",
+      "input": {
+        "query": "19fd4d6|#3126",
+        "file_glob": "*.py"
+      },
+      "output_preview": "[]",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "search_code",
+      "input": {
+        "query": "string split.*completion",
+        "file_glob": "*.fish"
+      },
+      "output_preview": "[]",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "search_code",
+      "input": {
+        "query": "metadata.*string split",
+        "file_glob": "*"
+      },
+      "output_preview": "[\n {\n  \"file\": \"src/click/shell_completion.py\",\n  \"line\": 193,\n  \"text\": \"set -l metadata (string split \\\",\\\" $completion);\"\n }\n]",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "read_file",
+      "input": {
+        "path": "src/click/shell_completion.py",
+        "start_line": 1,
+        "end_line": 250
+      },
+      "output_preview": "1\tfrom __future__ import annotations\n2\t\n3\timport collections.abc as cabc\n4\timport os\n5\timport re\n6\timport typing as t\n7\tfrom gettext import gettext as _\n8\t\n9\tfrom .core import Argument\n10\tfrom .core import Command\n11\tfrom .core import Context\n12\tfrom .core import Group\n13\tfrom .core import Option\n14\tfrom .core import Parameter\n15\tfrom .core import ParameterSource\n16\tfrom .utils import echo\n17\t\n18\t",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "read_file",
+      "input": {
+        "path": "src/click/shell_completion.py",
+        "start_line": 250,
+        "end_line": 400
+      },
+      "output_preview": "250\t            [System.Management.Automation.CompletionResult]::new(\n251\t                $value, $value, 'ParameterValue', $tip)\n252\t        } elseif ($type -eq 'dir') {\n253\t            Get-ChildItem -Directory -Path $prefix -ErrorAction SilentlyContinue |\n254\t                ForEach-Object {\n255\t                    [System.Management.Automation.CompletionResult]::new(\n256\t                       ",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "search_code",
+      "input": {
+        "query": "class FishComplete",
+        "file_glob": "*.py"
+      },
+      "output_preview": "[\n {\n  \"file\": \"src/click/shell_completion.py\",\n  \"line\": 484,\n  \"text\": \"class FishComplete(ShellComplete):\"\n }\n]",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "read_file",
+      "input": {
+        "path": "src/click/shell_completion.py",
+        "start_line": 484,
+        "end_line": 520
+      },
+      "output_preview": "484\tclass FishComplete(ShellComplete):\n485\t    \"\"\"Shell completion for Fish.\"\"\"\n486\t\n487\t    name: t.ClassVar[str] = \"fish\"\n488\t    source_template: t.ClassVar[str] = _SOURCE_FISH\n489\t\n490\t    def get_completion_args(self) -> tuple[list[str], str]:\n491\t        cwords = split_arg_string(os.environ[\"COMP_WORDS\"])\n492\t        incomplete = os.environ[\"COMP_CWORD\"]\n493\t        if incomplete:\n494\t      ",
+      "is_error": false,
+      "cached": false
+    }
+  ]
+}

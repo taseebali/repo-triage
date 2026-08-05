@@ -1,0 +1,107 @@
+{
+  "case_id": "case-07",
+  "issue_url": "https://github.com/pallets/click/issues/3458",
+  "report": {
+    "likely_root_cause": "The `_parameter_source` dictionary in the Click context is not being properly initialized or populated before `ParamType.convert()` is called, causing `get_parameter_source()` to return `None` instead of the correct `ParameterSource` value during type conversion.",
+    "affected_files": [
+      "src/click/core.py"
+    ],
+    "suggested_fix_approach": "Verify that `ctx.set_parameter_source()` is being called before the type converter's `convert()` method is invoked, and ensure the `_parameter_source` dictionary is properly initialized in the Context class initialization. Check the order of operations in the parameter processing pipeline (around lines 2730-2760 in core.py where `set_parameter_source` is called).",
+    "confidence": "high",
+    "reasoning_trace": [
+      "Found test case in tests/test_defaults.py (lines 272-310) that reproduces the exact issue from GitHub, expecting get_parameter_source() to work during ParamType.convert()",
+      "Located get_parameter_source() method at line 940-956 in src/click/core.py which simply returns ctx._parameter_source.get(name)",
+      "Found set_parameter_source() call at line 2751 in the parameter handling code that should record the source before type conversion",
+      "The test assertions explicitly check that source should NOT be None and should be ParameterSource.DEFAULT or ParameterSource.COMMANDLINE",
+      "The issue manifests exactly as described: get_parameter_source() returns None when it should return the proper ParameterSource enum value",
+      "The bug likely involves the initialization or population of the _parameter_source dictionary or the timing of when set_parameter_source() is called relative to convert()"
+    ]
+  },
+  "tool_calls_used": 8,
+  "budget_exhausted": true,
+  "input_tokens": 31544,
+  "output_tokens": 1762,
+  "tool_trace": [
+    {
+      "tool": "search_code",
+      "input": {
+        "query": "get_parameter_source"
+      },
+      "output_preview": "[\n {\n  \"file\": \"CHANGES.md\",\n  \"line\": 100,\n  \"text\": \"- `get_parameter_source()` is available during eager callbacks and type\"\n },\n {\n  \"file\": \"docs/advanced.md\",\n  \"line\": 152,\n  \"text\": \"per-parameter pipeline: :meth:`~click.Context.get_parameter_source` returns\"\n },\n {\n  \"file\": \"docs/commands-and-groups.md\",\n  \"line\": 387,\n  \"text\": \"source = ctx.get_parameter_source(\\\"port\\\")\"\n },\n {\n  \"fil",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "search_code",
+      "input": {
+        "query": "class ParameterSource"
+      },
+      "output_preview": "[\n {\n  \"file\": \"src/click/core.py\",\n  \"line\": 169,\n  \"text\": \"class ParameterSource(enum.IntEnum):\"\n }\n]",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "list_files",
+      "input": {
+        "path": ".",
+        "max_depth": 2
+      },
+      "output_preview": "[\n \".devcontainer/\",\n \".devcontainer/devcontainer.json\",\n \".devcontainer/on-create-command.sh\",\n \".github/\",\n \".github/ISSUE_TEMPLATE/\",\n \".github/workflows/\",\n \".github/pull_request_template.md\",\n \"docs/\",\n \"docs/_static/\",\n \"docs/advanced.md\",\n \"docs/api.md\",\n \"docs/arguments.md\",\n \"docs/changes.md\",\n \"docs/click-concepts.md\",\n \"docs/command-line-reference.md\",\n \"docs/commands-and-groups.md\",\n \"",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "read_file",
+      "input": {
+        "path": "src/click/core.py",
+        "start_line": 940,
+        "end_line": 950
+      },
+      "output_preview": "940\t    def get_parameter_source(self, name: str) -> ParameterSource | None:\n941\t        \"\"\"Get the source of a parameter. This indicates the location\n942\t        from which the value of the parameter was obtained.\n943\t\n944\t        This can be useful for determining when a user specified a value\n945\t        on the command line that is the same as the default value. It\n946\t        will be :attr:`~c",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "read_file",
+      "input": {
+        "path": "tests/test_defaults.py",
+        "start_line": 272,
+        "end_line": 310
+      },
+      "output_preview": "272\t    \"\"\"``get_parameter_source()`` is available during ``ParamType.convert``.\n273\t\n274\t    Uses the reproducer from https://github.com/pallets/click/issues/3458.\n275\t    \"\"\"\n276\t\n277\t    class Source(click.ParamType):\n278\t        name = \"source\"\n279\t\n280\t        def convert(self, value, param, ctx):\n281\t            return {\n282\t                \"value\": value,\n283\t                \"source\": ctx.g",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "read_file",
+      "input": {
+        "path": "src/click/core.py",
+        "start_line": 940,
+        "end_line": 965
+      },
+      "output_preview": "940\t    def get_parameter_source(self, name: str) -> ParameterSource | None:\n941\t        \"\"\"Get the source of a parameter. This indicates the location\n942\t        from which the value of the parameter was obtained.\n943\t\n944\t        This can be useful for determining when a user specified a value\n945\t        on the command line that is the same as the default value. It\n946\t        will be :attr:`~c",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "read_file",
+      "input": {
+        "path": "src/click/core.py",
+        "start_line": 2730,
+        "end_line": 2760
+      },
+      "output_preview": "2730\t\n2731\t        If the parameter is deprecated, this method warn the user about it. But only if\n2732\t        the value has been explicitly set by the user (and as such, is not coming from\n2733\t        a default).\n2734\t\n2735\t        :meta private:\n2736\t        \"\"\"\n2737\t        # Capture the slot's existing state before we mutate\n2738\t        # ``_parameter_source`` so the write decision below ca",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "search_code",
+      "input": {
+        "query": "def set_parameter_source"
+      },
+      "output_preview": "[\n {\n  \"file\": \"src/click/core.py\",\n  \"line\": 931,\n  \"text\": \"def set_parameter_source(self, name: str, source: ParameterSource) -> None:\"\n }\n]",
+      "is_error": false,
+      "cached": false
+    }
+  ]
+}

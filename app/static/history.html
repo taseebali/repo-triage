@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>History — Repo Triage Agent</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <nav class="topnav">
+    <span class="brand">Repo Triage Agent</span>
+    <a href="/" data-path="/">Triage</a>
+    <a href="/eval" data-path="/eval">Eval</a>
+    <a href="/history" data-path="/history">History</a>
+    <span class="spacer"></span>
+    <button id="theme-toggle" title="Toggle theme">🌙</button>
+  </nav>
+
+  <div class="page">
+    <h1>Past reports</h1>
+    <p class="subtitle">Every <code>/triage</code> run is logged to <code>logs/</code>. Click one to expand it.</p>
+    <div id="history-content">
+      <div class="empty-state">Loading…</div>
+    </div>
+  </div>
+
+  <script src="/static/shared.js"></script>
+  <script src="/static/history.js"></script>
+</body>
+</html>

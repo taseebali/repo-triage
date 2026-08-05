@@ -48,6 +48,15 @@ class RepoToolsTest(unittest.TestCase):
         with self.assertRaises(ToolError):
             self.tools.list_files("README.md")
 
+    def test_list_files_offset_pages_through_results(self):
+        full = self.tools.list_files(max_depth=5)
+        # last entry may be a "N more" note if MAX_LIST_ENTRIES was hit; this
+        # repo is small so it shouldn't be, but guard against fixture growth
+        self.assertFalse(full[-1].startswith("..."))
+        first_two = self.tools.list_files(max_depth=5, offset=0)[:2]
+        rest = self.tools.list_files(max_depth=5, offset=2)
+        self.assertEqual(first_two + rest, full)
+
     # sandbox ----------------------------------------------------------------
     def test_path_traversal_blocked(self):
         for bad in ("..", "../..", "src/../../outside", "..\\..\\Windows"):
@@ -62,13 +71,32 @@ class RepoToolsTest(unittest.TestCase):
     def test_read_file_bounded_slice(self):
         out = self.tools.read_file("src/pkg/mod.py", start_line=5, end_line=7)
         lines = out.splitlines()
-        self.assertEqual(len(lines), 3)
+        self.assertEqual(len(lines), 4)  # 3 content lines + footer
         self.assertTrue(lines[0].startswith("5\t"))
-        self.assertIn("line 7", lines[-1])
+        self.assertIn("line 7", lines[2])
+
+    def test_read_file_reports_truncation_footer(self):
+        # mod.py has 50 lines; asking for 5-7 leaves more to read
+        out = self.tools.read_file("src/pkg/mod.py", start_line=5, end_line=7)
+        footer = out.splitlines()[-1]
+        self.assertIn("of 50 total", footer)
+        self.assertIn("start_line=8", footer)
+
+    def test_read_file_reports_eof(self):
+        out = self.tools.read_file("src/pkg/mod.py", start_line=45, end_line=200)
+        footer = out.splitlines()[-1]
+        self.assertIn("end of file (total 50 lines)", footer)
 
     def test_read_file_caps_line_count(self):
-        out = self.tools.read_file("src/pkg/mod.py", start_line=1, end_line=100000)
-        self.assertLessEqual(len(out.splitlines()), 400)
+        big = self.root / "big.py"
+        big.write_text("\n".join(f"x = {i}" for i in range(1, 1000)) + "\n")
+        try:
+            out = self.tools.read_file("big.py", start_line=1, end_line=100000)
+            lines = out.splitlines()
+            self.assertLessEqual(len(lines) - 1, 400)  # minus footer line
+            self.assertIn("start_line=401", lines[-1])
+        finally:
+            big.unlink()
 
     def test_read_file_rejects_directory(self):
         with self.assertRaises(ToolError):

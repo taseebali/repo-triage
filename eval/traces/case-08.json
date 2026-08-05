@@ -1,0 +1,106 @@
+{
+  "case_id": "case-08",
+  "issue_url": "https://github.com/psf/requests/issues/6027",
+  "report": {
+    "likely_root_cause": "Python 3.8.12 introduced changes to http.client header handling that break the Proxy-Connection header management in urllib3/requests proxy authentication. The Proxy-Connection header (used for establishing CONNECT tunnels through proxies) is likely being stripped or not properly preserved, causing 407 authentication required responses.",
+    "affected_files": [
+      "src/requests/adapters.py"
+    ],
+    "suggested_fix_approach": "Review and update the proxy_headers() method in adapters.py to ensure proper handling of the Proxy-Connection header for Python 3.8.12+, or implement a workaround that ensures the header is correctly passed through to urllib3's proxy handling mechanism.",
+    "confidence": "medium",
+    "reasoning_trace": [
+      "Issue occurs only in Python 3.8.12, suggesting a Python standard library change caused it",
+      "Python 3.8.12 release notes mention notable changes to http.client module",
+      "User gets 407 (proxy authentication required) instead of successful authentication",
+      "HTTPProxyAuth class correctly sets Proxy-Authorization header",
+      "The proxy_manager_for() method in adapters.py calls proxy_headers() which is responsible for setting proxy-related headers",
+      "For HTTPS connections through proxies, the Proxy-Connection header is critical for CONNECT tunnel establishment",
+      "Python 3.8.12's http.client changes likely affect how special headers are handled or validated",
+      "The fix would need to be in adapters.py where proxy headers are configured"
+    ]
+  },
+  "tool_calls_used": 8,
+  "budget_exhausted": true,
+  "input_tokens": 36358,
+  "output_tokens": 1495,
+  "tool_trace": [
+    {
+      "tool": "list_files",
+      "input": {
+        "path": ".",
+        "max_depth": 2
+      },
+      "output_preview": "[\n \".github/\",\n \".github/ISSUE_TEMPLATE/\",\n \".github/workflows/\",\n \".github/AI_POLICY.md\",\n \".github/CODE_OF_CONDUCT.md\",\n \".github/CODEOWNERS\",\n \".github/CONTRIBUTING.md\",\n \".github/dependabot.yml\",\n \".github/FUNDING.yml\",\n \".github/ISSUE_TEMPLATE.md\",\n \".github/SECURITY.md\",\n \"docs/\",\n \"docs/_static/\",\n \"docs/_templates/\",\n \"docs/_themes/\",\n \"docs/community/\",\n \"docs/dev/\",\n \"docs/user/\",\n \"docs",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "search_code",
+      "input": {
+        "query": "proxy.*auth",
+        "file_glob": "*.py"
+      },
+      "output_preview": "[\n {\n  \"file\": \"tests/test_requests.py\",\n  \"line\": 653,\n  \"text\": \"def test_proxy_authorization_preserved_on_request(self, httpbin):\"\n },\n {\n  \"file\": \"tests/test_requests.py\",\n  \"line\": 654,\n  \"text\": \"proxy_auth_value = \\\"Bearer XXX\\\"\"\n },\n {\n  \"file\": \"tests/test_requests.py\",\n  \"line\": 656,\n  \"text\": \"session.headers.update({\\\"Proxy-Authorization\\\": proxy_auth_value})\"\n },\n {\n  \"file\": \"tests/",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "search_code",
+      "input": {
+        "query": "HTTPProxyAuth|Proxy-Connection|proxy_handler",
+        "file_glob": "*.py"
+      },
+      "output_preview": "[\n {\n  \"file\": \"src/requests/auth.py\",\n  \"line\": 116,\n  \"text\": \"class HTTPProxyAuth(HTTPBasicAuth):\"\n }\n]",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "read_file",
+      "input": {
+        "path": "src/requests"
+      },
+      "output_preview": "tool error: not a file: 'src/requests'",
+      "is_error": true,
+      "cached": false
+    },
+    {
+      "tool": "list_files",
+      "input": {
+        "path": "src/requests"
+      },
+      "output_preview": "[\n \"src/requests/__init__.py\",\n \"src/requests/__version__.py\",\n \"src/requests/_internal_utils.py\",\n \"src/requests/_types.py\",\n \"src/requests/adapters.py\",\n \"src/requests/api.py\",\n \"src/requests/auth.py\",\n \"src/requests/certs.py\",\n \"src/requests/compat.py\",\n \"src/requests/cookies.py\",\n \"src/requests/exceptions.py\",\n \"src/requests/help.py\",\n \"src/requests/hooks.py\",\n \"src/requests/models.py\",\n \"src/",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "read_file",
+      "input": {
+        "path": "src/requests/auth.py"
+      },
+      "output_preview": "1\t\"\"\"\n2\trequests.auth\n3\t~~~~~~~~~~~~~\n4\t\n5\tThis module contains the authentication handlers for Requests.\n6\t\"\"\"\n7\t\n8\tfrom __future__ import annotations\n9\t\n10\timport hashlib\n11\timport os\n12\timport re\n13\timport threading\n14\timport time\n15\timport warnings\n16\tfrom base64 import b64encode\n17\tfrom typing import TYPE_CHECKING, Any, Final, cast, overload\n18\t\n19\tfrom ._internal_utils import to_native_strin",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "search_code",
+      "input": {
+        "query": "Proxy-Connection|407|proxy.*urllib3",
+        "file_glob": "*.py"
+      },
+      "output_preview": "[\n {\n  \"file\": \"src/requests/adapters.py\",\n  \"line\": 276,\n  \"text\": \":param proxy: The proxy to return a urllib3 ProxyManager for.\"\n },\n {\n  \"file\": \"src/requests/adapters.py\",\n  \"line\": 615,\n  \"text\": \"through a proxy. This works with urllib3 magic to ensure that they are\"\n },\n {\n  \"file\": \"src/requests/status_codes.py\",\n  \"line\": 62,\n  \"text\": \"407: (\\\"proxy_authentication_required\\\", \\\"proxy_au",
+      "is_error": false,
+      "cached": false
+    },
+    {
+      "tool": "read_file",
+      "input": {
+        "path": "src/requests/adapters.py",
+        "start_line": 260,
+        "end_line": 330
+      },
+      "output_preview": "260\t        self._pool_block = block\n261\t\n262\t        self.poolmanager = PoolManager(\n263\t            num_pools=connections,\n264\t            maxsize=maxsize,\n265\t            block=block,\n266\t            **pool_kwargs,\n267\t        )\n268\t\n269\t    def proxy_manager_for(self, proxy: str, **proxy_kwargs: Any) -> Any:\n270\t        \"\"\"Return urllib3 ProxyManager for the given proxy.\n271\t\n272\t        This ",
+      "is_error": false,
+      "cached": false
+    }
+  ]
+}

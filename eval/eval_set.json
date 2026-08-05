@@ -28,12 +28,12 @@
   },
   {
     "id": "case-04",
-    "repo_url": "https://github.com/pallets/flask",
-    "issue_url": "https://github.com/pallets/flask/issues/2267",
-    "title": "Flask error handler caching leads to inconsistent behavior",
-    "ground_truth_summary": "Flask cached exception-to-handler lookups per exception type, so handlers registered or looked up in a different order produced inconsistent results for exception subclasses; fixed by removing the error handler cache and resolving handlers by walking the exception's MRO each time in app.py.",
-    "ground_truth_files": ["flask/app.py", "src/flask/app.py"],
-    "verification_note": "Fixed by merged PR https://github.com/pallets/flask/pull/2362 (files: flask/app.py, tests/test_basic.py, CHANGES). Repo later moved to src/ layout; both paths listed."
+    "repo_url": "https://github.com/urllib3/urllib3",
+    "issue_url": "https://github.com/urllib3/urllib3/issues/5059",
+    "title": "Confusing FullPoolError raised when passing a string timeout",
+    "ground_truth_summary": "HTTPConnectionPool.urlopen only constructed/validated the Timeout object (which raises ValueError for a non-numeric timeout like \"1\") after already acquiring a connection from the pool; on a block=True pool with no free connections, the wait for a connection raised FullPoolError first, so the real invalid-timeout error was never reached. Fixed by validating the timeout before acquiring a connection from the pool.",
+    "ground_truth_files": ["src/urllib3/connectionpool.py"],
+    "verification_note": "Fixed by merged PR https://github.com/urllib3/urllib3/pull/5062 (files: src/urllib3/connectionpool.py, test/test_connectionpool.py, changelog/5059.bugfix.rst). Diversification swap for v2 (was flask#2267) — verified via PR diff, not guessed."
   },
   {
     "id": "case-05",
@@ -73,12 +73,12 @@
   },
   {
     "id": "case-09",
-    "repo_url": "https://github.com/pallets/jinja",
-    "issue_url": "https://github.com/pallets/jinja/issues/843",
-    "title": "LRUCache.copy aliases the wrong deque object methods",
-    "ground_truth_summary": "LRUCache.copy() replaced the copy's _queue deque without re-binding the cached queue-method aliases (e.g. _popleft), so they still pointed at the original deque, causing IndexError on eviction from the copy; fixed by keeping the queue methods bound to the copy's own queue in utils.py.",
-    "ground_truth_files": ["jinja2/utils.py", "src/jinja2/utils.py"],
-    "verification_note": "Fixed by merged PR https://github.com/pallets/jinja/pull/1090 (files: jinja2/utils.py, CHANGES.rst). Repo later moved to src/ layout; both paths listed."
+    "repo_url": "https://github.com/encode/httpcore",
+    "issue_url": "https://github.com/encode/httpcore/issues/822",
+    "title": "Pool timeout doesn't work",
+    "ground_truth_summary": "The connection pool recomputed the remaining pool timeout from the request's original timeout value on every retry of the wait-for-connection loop (triggered when a queued request's just-acquired connection was stolen, raising ConnectionNotAvailable), instead of tracking a fixed deadline from when waiting first began; this let the effective wait exceed the configured pool timeout, sometimes indefinitely. Fixed by computing an absolute deadline once up front and deriving the remaining timeout from it on each retry, in both the sync and async connection pools.",
+    "ground_truth_files": ["httpcore/_async/connection_pool.py", "httpcore/_sync/connection_pool.py"],
+    "verification_note": "Fixed by merged PR https://github.com/encode/httpcore/pull/823 (files: CHANGELOG.md, httpcore/_async/connection_pool.py, httpcore/_sync/connection_pool.py; PR body says 'fixes #822'). Diversification swap for v2 (was jinja#843) — verified via PR diff, not guessed."
   },
   {
     "id": "case-10",

@@ -10,6 +10,7 @@ import subprocess
 from pathlib import Path
 
 MAX_LIST_ENTRIES = 300
+MAX_LIST_SCAN = 2000  # upper bound on directory entries walked, before paging
 MAX_SEARCH_MATCHES = 60
 MAX_READ_LINES = 400
 
@@ -33,38 +34,46 @@ class RepoTools:
             raise ToolError(f"path escapes the repository: {path!r}")
         return candidate
 
-    def list_files(self, path: str = ".", max_depth: int = 2) -> list[str]:
+    def list_files(self, path: str = ".", max_depth: int = 2, offset: int = 0) -> list[str]:
         """List files and directories under a path in the repository.
 
         Directories are suffixed with '/'. Depth is limited to avoid dumping
-        huge trees; drill into subdirectories with further calls.
+        huge trees; drill into subdirectories with further calls. If the
+        result is truncated, call again with offset=<count so far> to page
+        through the rest.
         """
         base = self._resolve(path)
         if not base.is_dir():
             raise ToolError(f"not a directory: {path!r}")
         max_depth = max(1, min(int(max_depth), 5))
+        offset = max(0, int(offset))
 
-        entries: list[str] = []
+        all_entries: list[str] = []
 
         def walk(d: Path, depth: int) -> None:
-            if len(entries) >= MAX_LIST_ENTRIES:
+            if len(all_entries) >= MAX_LIST_SCAN:
                 return
             for child in sorted(d.iterdir(), key=lambda p: (p.is_file(), p.name.lower())):
                 if child.name == ".git":
                     continue
-                if len(entries) >= MAX_LIST_ENTRIES:
-                    entries.append("... (listing truncated)")
+                if len(all_entries) >= MAX_LIST_SCAN:
                     return
                 rel = child.relative_to(self.root).as_posix()
                 if child.is_dir():
-                    entries.append(rel + "/")
+                    all_entries.append(rel + "/")
                     if depth < max_depth:
                         walk(child, depth + 1)
                 else:
-                    entries.append(rel)
+                    all_entries.append(rel)
 
         walk(base, 1)
-        return entries
+        page = all_entries[offset : offset + MAX_LIST_ENTRIES]
+        remaining = len(all_entries) - offset - len(page)
+        if remaining > 0:
+            page.append(
+                f"... ({remaining} more; call again with offset={offset + len(page)})"
+            )
+        return page
 
     def search_code(self, query: str, file_glob: str = "*") -> list[dict]:
         """Search the repository for a regex pattern using ripgrep.
@@ -113,7 +122,9 @@ class RepoTools:
     def read_file(self, path: str, start_line: int = 1, end_line: int = 200) -> str:
         """Read a bounded slice of a file (1-indexed, inclusive), never a whole repo.
 
-        At most 400 lines per call; make further calls for more of the file.
+        At most 400 lines per call. The output is footed with the file's
+        total line count and whether this slice reached EOF, so you know
+        whether to page further with a new start_line.
         """
         target = self._resolve(path)
         if not target.is_file():
@@ -124,16 +135,22 @@ class RepoTools:
             end_line = start_line + MAX_READ_LINES - 1
 
         out: list[str] = []
+        total_lines = 0
         with open(target, "r", encoding="utf-8", errors="replace") as f:
             for i, line in enumerate(f, start=1):
-                if i < start_line:
-                    continue
-                if i > end_line:
-                    break
-                out.append(f"{i}\t{line.rstrip(chr(10))}")
-        if not out:
-            return f"(no content in lines {start_line}-{end_line})"
-        return "\n".join(out)
+                total_lines = i
+                if start_line <= i <= end_line:
+                    out.append(f"{i}\t{line.rstrip(chr(10))}")
+
+        body = "\n".join(out) if out else f"(no content in lines {start_line}-{end_line})"
+        if total_lines <= end_line:
+            footer = f"--- end of file (total {total_lines} lines) ---"
+        else:
+            footer = (
+                f"--- showing lines {start_line}-{end_line} of {total_lines} total; "
+                f"call again with start_line={end_line + 1} to continue ---"
+            )
+        return f"{body}\n{footer}"
 
 
 # Tool definitions sent to Claude via the Messages API `tools` parameter.
@@ -151,6 +168,10 @@ TOOL_DEFINITIONS = [
                 "max_depth": {
                     "type": "integer",
                     "description": "How many directory levels to descend (1-5). Default 2.",
+                },
+                "offset": {
+                    "type": "integer",
+                    "description": "Skip this many entries (for paging past a truncated listing). Default 0.",
                 },
             },
             "required": [],
