@@ -1,9 +1,13 @@
 # Repo Triage Agent
 
-An LLM agent that takes a GitHub issue URL, investigates the target repository with real
-tool calls (file listing, ripgrep search, bounded file reads), and produces a structured
-triage report: likely root cause, affected files, suggested fix approach, and a
-confidence level.
+[![CI](https://github.com/taseebali/repo-triage/actions/workflows/ci.yml/badge.svg)](https://github.com/taseebali/repo-triage/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
+
+**Paste a GitHub issue URL in, get a structured root-cause diagnosis out** — an LLM
+agent that investigates the target repository with real tool calls (file listing,
+ripgrep search, bounded file reads) and reports likely root cause, affected files, a
+suggested fix approach, and a confidence level.
 
 The point of this project is not "call an LLM API" — it is a genuine **agent loop with
 tool use, plus a measurable evaluation harness**. The model never receives the whole
@@ -11,9 +15,25 @@ repository; it navigates it through tools the way an engineer would, and the eva
 scores its diagnoses against 10 real, already-fixed GitHub issues where the merged fix
 is known.
 
+|                                        |                                          |
+|:--------------------------------------:|:---------------------------------------:|
+| ![Triage form](docs/screenshots/triage-form.png) | ![Eval dashboard](docs/screenshots/eval-dashboard.png) |
+| Live triage UI — watch the agent's tool calls as it investigates | Eval dashboard — 10 real GitHub issues, scored against the actual merged fix |
+
 v1 (the core agent loop, Docker, and the eval harness) is documented below. v2 adds
 backend hardening/eval rigor and a small web UI — see [v2scope.md](v2scope.md) for the
 full scope and what was deliberately deferred.
+
+## Contents
+
+- [Architecture](#architecture)
+- [Running it](#running-it)
+- [Example request / response](#example-request--response)
+- [Web UI and API surface](#web-ui-and-api-surface)
+- [Evaluation](#evaluation)
+- [Repository layout](#repository-layout)
+- [What I'd build next](#what-id-build-next)
+- [License](#license)
 
 ## Architecture
 
@@ -205,8 +225,10 @@ Full per-case results, diagnoses, and judge justifications: [eval/results.md](ev
 ├── Dockerfile
 ├── requirements.txt
 ├── .env.example
+├── LICENSE
 ├── v2scope.md                # v2 plan: what shipped, what was deliberately deferred
 ├── .github/workflows/ci.yml  # runs the test suite on push/PR
+├── docs/screenshots/          # README images
 ├── app/
 │   ├── main.py               # FastAPI app: /triage, /triage/stream (SSE), web UI, read-only APIs
 │   ├── agent_loop.py         # core agent orchestration loop (tool-use protocol)
@@ -241,3 +263,7 @@ push/PR — see `.github/workflows/ci.yml`).
   same 10 cases on different models; actually running and tabulating a Haiku-vs-Opus
   comparison is a natural next step (deliberately not done automatically — see
   v2scope.md — since it spends real API credit each time).
+
+## License
+
+[MIT](LICENSE) — use it, fork it, learn from it.
