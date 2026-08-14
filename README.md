@@ -32,7 +32,6 @@ full scope and what was deliberately deferred.
 - [Web UI and API surface](#web-ui-and-api-surface)
 - [Evaluation](#evaluation)
 - [Repository layout](#repository-layout)
-- [What I'd build next](#what-id-build-next)
 - [License](#license)
 
 ## Architecture
