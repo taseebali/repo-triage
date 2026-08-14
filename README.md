@@ -251,19 +251,6 @@ Full per-case results, diagnoses, and judge justifications: [eval/results.md](ev
 Run the unit tests: `python -m unittest discover -s tests` (also runs in CI on every
 push/PR — see `.github/workflows/ci.yml`).
 
-## What I'd build next
-
-- **Vector search over the repo** for very large codebases where ripgrep keyword search
-  needs too many iterations to localize the fault.
-- **Multi-turn clarifying questions** when the issue text is ambiguous or missing
-  reproduction steps.
-- **Auto-generated fix drafts** — the agent currently diagnoses only; a future version
-  could propose a patch and open a draft PR.
-- **Multi-model eval comparison** — `run_eval.py --model` already supports running the
-  same 10 cases on different models; actually running and tabulating a Haiku-vs-Opus
-  comparison is a natural next step (deliberately not done automatically — see
-  v2scope.md — since it spends real API credit each time).
-
 ## License
 
 [MIT](LICENSE) — use it, fork it, learn from it.
