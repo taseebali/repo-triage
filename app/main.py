@@ -50,10 +50,12 @@ _triage_slots = threading.Semaphore(MAX_CONCURRENT_TRIAGE)
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    if not os.environ.get("ANTHROPIC_API_KEY"):
+    provider = os.environ.get("LLM_PROVIDER", "openrouter").strip().lower()
+    required_key = "OPENROUTER_API_KEY" if provider == "openrouter" else "ANTHROPIC_API_KEY"
+    if not os.environ.get(required_key):
         raise RuntimeError(
-            "ANTHROPIC_API_KEY is not set. Fill it in .env or pass it at "
-            "runtime (docker run --env-file .env ...)."
+            f"LLM_PROVIDER={provider!r} but {required_key} is not set. Fill it "
+            "in .env or pass it at runtime (docker run --env-file .env ...)."
         )
     yield
 

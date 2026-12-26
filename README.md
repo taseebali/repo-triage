@@ -28,6 +28,7 @@ full scope and what was deliberately deferred.
 
 - [Architecture](#architecture)
 - [Running it](#running-it)
+- [Model provider](#model-provider)
 - [Example request / response](#example-request--response)
 - [Web UI and API surface](#web-ui-and-api-surface)
 - [Evaluation](#evaluation)
@@ -51,10 +52,11 @@ curl / API client  ---------------+--> FastAPI            app/main.py
                                         |--- tool: search_code(query, file_glob)          }  app/tools.py
                                         |--- tool: read_file(path, start, end)           /   (ripgrep-backed,
                                         v                                                     sandboxed)
-                                  Claude (Anthropic Messages API, tool use) — plans, calls tools,
-                                        |   iterates, stops when confident (hard cap: 8 tool
-                                        |   calls, enforced in code; on_event callback feeds
-                                        |   the SSE live-trace stream)
+                                  LLM (Anthropic Messages API, or OpenRouter's OpenAI-
+                                        |   compatible API — see Model provider) — plans, calls
+                                        |   tools, iterates, stops when confident (hard cap: 8
+                                        |   tool calls, enforced in code; on_event callback
+                                        |   feeds the SSE live-trace stream)
                                         v
                                   Structured JSON report -> returned to caller + logged to logs/
 ```
@@ -80,15 +82,18 @@ Key design decisions:
   transient network/5xx failures (never for 4xx — a bad URL retrying won't help).
   `/triage` and `/triage/stream` share a `threading.Semaphore` concurrency cap
   (`MAX_CONCURRENT_TRIAGE`, default 3) so parallel requests can't pile up unbounded
-  clones and API calls, and the container fails fast at startup if `ANTHROPIC_API_KEY`
-  is missing rather than on the first request.
+  clones and API calls, and the container fails fast at startup if the active
+  provider's API key is missing rather than on the first request.
+- **Provider-agnostic agent loop.** `agent_loop.py` runs one tool-use loop (budget
+  cap, dedupe cache, trace, format-retry) behind a small two-backend adapter — see
+  [Model provider](#model-provider) below.
 
 ## Running it
 
 ### With Docker (recommended)
 
 ```bash
-cp .env.example .env      # then fill in ANTHROPIC_API_KEY (GITHUB_TOKEN optional)
+cp .env.example .env      # then fill in OPENROUTER_API_KEY (GITHUB_TOKEN optional)
 docker build -t repo-triage-agent .
 docker run --rm --env-file .env -p 8000:8000 repo-triage-agent
 ```
@@ -103,9 +108,37 @@ Requires Python 3.11+, `git`, and [ripgrep](https://github.com/BurntSushi/ripgre
 ```bash
 python -m venv .venv
 .venv/Scripts/pip install -r requirements.txt     # (bin/pip on Linux/macOS)
-cp .env.example .env                              # fill in ANTHROPIC_API_KEY
+cp .env.example .env                              # fill in OPENROUTER_API_KEY
 .venv/Scripts/uvicorn app.main:app --port 8000
 ```
+
+## Model provider
+
+`LLM_PROVIDER` selects which LLM backs the agent loop — set in `.env`, defaults to
+`openrouter` so the app runs free by default:
+
+| `LLM_PROVIDER` | Required env var | Model env var | Default model |
+|---|---|---|---|
+| `openrouter` (default) | `OPENROUTER_API_KEY` | `OPENROUTER_MODEL` | `openai/gpt-oss-20b:free` |
+| `anthropic` | `ANTHROPIC_API_KEY` | `ANTHROPIC_MODEL` | `claude-opus-4-8` |
+
+Both paths run the exact same tool-use loop, budget cap, dedupe cache, and trace
+logic in `agent_loop.py` — only the wire format (how tool calls and results are
+sent/parsed) differs, behind a small two-backend adapter, not a general N-provider
+plugin system. There's no automatic fallback between them at request time — the
+env var picks one path for the whole run, full stop.
+
+**Default is OpenRouter** so the deployed app runs free of charge — `openai/gpt-oss-20b:free`
+is OpenAI's own open-weight model, confirmed on its OpenRouter model page to
+support function calling/tool use, the property this app's multi-turn loop
+depends on. `LLM_PROVIDER=anthropic` remains available for local dev and is what
+`eval/run_eval.py` always uses regardless of this setting (see [Evaluation](#evaluation)) —
+Claude is markedly more reliable at the multi-round tool-use loop than a free
+model, which is why the eval harness stays on it even though the deployed
+default doesn't.
+
+The container's startup check adapts automatically: it requires whichever API
+key `LLM_PROVIDER` actually needs.
 
 ### Example request / response
 

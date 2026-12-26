@@ -8,7 +8,12 @@ Metrics (PROJECT.md section 5, step 9 — extended per v2scope.md Phase 1A):
   being right? (accuracy broken out by confidence bucket)
 - Avg tool calls per case, and approximate token/cost usage.
 
-Usage (from the repo root, with ANTHROPIC_API_KEY in .env or the environment):
+Follows the same LLM_PROVIDER switch as the rest of the app (app/agent_loop.py):
+"openrouter" (default, free) or "anthropic" — both the agent under test and the
+grading judge use whichever provider is configured, so `LLM_PROVIDER=anthropic`
+in .env is all it takes to benchmark Claude instead.
+
+Usage (from the repo root, with the active provider's API key in .env):
     python -m eval.run_eval                       # full run, all usable cases
     python -m eval.run_eval --limit 3              # only the first N cases
     python -m eval.run_eval --model claude-opus-4-8 --output eval/results-opus.md
@@ -34,12 +39,16 @@ from app.github_client import GitHubError, cleanup_repo, clone_repo, fetch_issue
 
 EVAL_SET = Path(__file__).parent / "eval_set.json"
 TRACES_DIR = Path(__file__).parent / "traces"
-DEFAULT_MODEL = "claude-opus-4-8"
+DEFAULT_ANTHROPIC_MODEL = "claude-opus-4-8"
+DEFAULT_OPENROUTER_MODEL = "openai/gpt-oss-20b:free"
 
 # Approximate, may go stale — check platform.claude.com/docs/en/pricing for
 # current rates. $ per million tokens, (input, output). Matched by prefix
 # since dated/suffixed model ids (e.g. claude-haiku-4-5-20251001) still
-# start with the bare alias.
+# start with the bare alias. Only covers Anthropic models — OpenRouter hosts
+# hundreds of models at varying rates; ":free"-suffixed ones (the default)
+# are genuinely $0, anything else on OpenRouter reports as $0 here too since
+# there's no single pricing source for it (not a real cost, just unpriced).
 PRICING = {
     "claude-fable-5": (10.00, 50.00),
     "claude-mythos-5": (10.00, 50.00),
@@ -90,49 +99,74 @@ def estimate_cost(model: str, input_tokens: int, output_tokens: int) -> float:
     return 0.0
 
 
-def judge_root_cause(judge_model: str, truth_summary: str, agent_root_cause: str) -> tuple[bool, str]:
+_JUDGE_SYSTEM_PROMPT = (
+    "You grade a bug-triage agent's root-cause diagnosis against a known "
+    "ground truth. Judge on the causal mechanism, not surface wording: "
+    "the agent's diagnosis counts as correct only if it identifies "
+    "essentially the same underlying cause (the same broken behavior "
+    "and, where relevant, the same reason it's broken) — a plausible "
+    "but different theory does NOT count, even if it also fits the "
+    "reported symptom.\n\n"
+    "Reply with exactly two lines:\n"
+    "Line 1: the single word YES or NO, nothing else on that line.\n"
+    "Line 2: one sentence, in your own words, explaining your verdict — "
+    "name the specific mechanism that matches or differs. Do not repeat "
+    "these instructions or output a placeholder; write the actual sentence."
+)
+
+
+def _judge_complete(provider: str, model: str, user_content: str) -> str:
+    """One-shot completion call for the judge — no tools, just a short verdict.
+    Follows the same LLM_PROVIDER split as agent_loop.py's backends.
+    """
+    if provider == "anthropic":
+        import anthropic
+
+        client = anthropic.Anthropic()
+        response = client.messages.create(
+            model=model, max_tokens=120, system=_JUDGE_SYSTEM_PROMPT,
+            messages=[{"role": "user", "content": user_content}],
+        )
+        return "".join(b.text for b in response.content if b.type == "text").strip()
+
+    if provider == "openrouter":
+        import openai
+
+        client = openai.OpenAI(
+            base_url="https://openrouter.ai/api/v1",
+            api_key=os.environ.get("OPENROUTER_API_KEY"),
+            default_headers={"X-Title": "Repo Triage Agent"},
+        )
+        response = client.chat.completions.create(
+            model=model, max_tokens=120,
+            messages=[
+                {"role": "system", "content": _JUDGE_SYSTEM_PROMPT},
+                {"role": "user", "content": user_content},
+            ],
+        )
+        return (response.choices[0].message.content or "").strip()
+
+    raise ValueError(f"unknown LLM_PROVIDER {provider!r}")
+
+
+def judge_root_cause(
+    provider: str, judge_model: str, truth_summary: str, agent_root_cause: str
+) -> tuple[bool, str]:
     """Rubric-based judge call: does the diagnosis match the same causal
     mechanism as the ground truth, not just similar-sounding wording?
     Returns (verdict, one-line justification) so judgments are auditable.
     """
-    import anthropic
-
-    client = anthropic.Anthropic()
-    response = client.messages.create(
-        model=judge_model,
-        max_tokens=120,
-        system=(
-            "You grade a bug-triage agent's root-cause diagnosis against a known "
-            "ground truth. Judge on the causal mechanism, not surface wording: "
-            "the agent's diagnosis counts as correct only if it identifies "
-            "essentially the same underlying cause (the same broken behavior "
-            "and, where relevant, the same reason it's broken) — a plausible "
-            "but different theory does NOT count, even if it also fits the "
-            "reported symptom.\n\n"
-            "Reply with exactly two lines:\n"
-            "Line 1: the single word YES or NO, nothing else on that line.\n"
-            "Line 2: one sentence, in your own words, explaining your verdict — "
-            "name the specific mechanism that matches or differs. Do not repeat "
-            "these instructions or output a placeholder; write the actual sentence."
-        ),
-        messages=[
-            {
-                "role": "user",
-                "content": (
-                    f"Ground truth: {truth_summary}\n\n"
-                    f"Agent diagnosis: {agent_root_cause}"
-                ),
-            }
-        ],
+    text = _judge_complete(
+        provider, judge_model,
+        f"Ground truth: {truth_summary}\n\nAgent diagnosis: {agent_root_cause}",
     )
-    text = "".join(b.text for b in response.content if b.type == "text").strip()
     lines = text.splitlines()
     verdict = lines[0].strip().upper().startswith("YES") if lines else False
     justification = lines[1].strip() if len(lines) > 1 else ""
     return verdict, justification
 
 
-def run_case(case: dict, repo_path: str, model: str, judge_model: str) -> dict:
+def run_case(case: dict, repo_path: str, provider: str, model: str, judge_model: str) -> dict:
     issue = fetch_issue(case["issue_url"])
     start = time.time()
     result: AgentRunResult = run_triage(
@@ -144,7 +178,7 @@ def run_case(case: dict, repo_path: str, model: str, judge_model: str) -> dict:
 
     file_ok = files_match(result.report.affected_files, case["ground_truth_files"])
     cause_ok, cause_reason = judge_root_cause(
-        judge_model, case["ground_truth_summary"], result.report.likely_root_cause
+        provider, judge_model, case["ground_truth_summary"], result.report.likely_root_cause
     )
     cost = estimate_cost(model, result.input_tokens, result.output_tokens)
 
@@ -226,7 +260,7 @@ def confidence_calibration(ok_rows: list[dict]) -> list[dict]:
 
 
 def write_results(
-    rows: list[dict], skipped: list[str], model: str, output_md: Path, output_json: Path
+    rows: list[dict], skipped: list[str], provider: str, model: str, output_md: Path, output_json: Path
 ) -> None:
     ok_rows = [r for r in rows if r["status"] == "ok"]
     n = len(ok_rows)
@@ -239,6 +273,7 @@ def write_results(
     calibration = confidence_calibration(ok_rows)
 
     summary = {
+        "provider": provider,
         "model": model,
         "cases_run": n,
         "cases_skipped": skipped,
@@ -256,7 +291,7 @@ def write_results(
     lines = [
         "# Eval results",
         "",
-        f"Model: **{model}**",
+        f"Provider: **{provider}** — Model: **{model}**",
         "",
         f"Cases run: **{n}** (skipped/incomplete: {len(skipped)}"
         + (f" — {', '.join(skipped)}" if skipped else "")
@@ -328,7 +363,7 @@ def main() -> None:
     parser.add_argument("--limit", type=int, default=None, help="run only the first N usable cases")
     parser.add_argument(
         "--model", default=None,
-        help="override ANTHROPIC_MODEL for this run (agent + judge)",
+        help="override the active provider's model env var for this run (agent + judge)",
     )
     parser.add_argument(
         "--output", type=Path, default=None,
@@ -340,12 +375,21 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    if not os.environ.get("ANTHROPIC_API_KEY"):
-        sys.exit("ANTHROPIC_API_KEY is not set (put it in .env). Aborting.")
+    provider = os.environ.get("LLM_PROVIDER", "openrouter").strip().lower()
+    if provider == "anthropic":
+        model_env, key_env, default_model = "ANTHROPIC_MODEL", "ANTHROPIC_API_KEY", DEFAULT_ANTHROPIC_MODEL
+    elif provider == "openrouter":
+        model_env, key_env, default_model = "OPENROUTER_MODEL", "OPENROUTER_API_KEY", DEFAULT_OPENROUTER_MODEL
+    else:
+        sys.exit(f"unknown LLM_PROVIDER {provider!r} (expected 'anthropic' or 'openrouter')")
+
+    os.environ["LLM_PROVIDER"] = provider  # pin it for the worker threads below
+    if not os.environ.get(key_env):
+        sys.exit(f"LLM_PROVIDER={provider!r} but {key_env} is not set (put it in .env). Aborting.")
 
     if args.model:
-        os.environ["ANTHROPIC_MODEL"] = args.model
-    model = os.environ.get("ANTHROPIC_MODEL", DEFAULT_MODEL)
+        os.environ[model_env] = args.model
+    model = os.environ.get(model_env, default_model)
     judge_model = model
 
     if args.output:
@@ -363,14 +407,14 @@ def main() -> None:
     if args.limit:
         usable = usable[: args.limit]
 
-    print(f"Running {len(usable)} cases on {model} ({len(skipped)} skipped as incomplete)\n")
+    print(f"Running {len(usable)} cases on {provider}:{model} ({len(skipped)} skipped as incomplete)\n")
 
     clones = _clone_shared_repos(usable)
     rows: list[dict] = []
     try:
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
             futures = {
-                pool.submit(run_case, case, clones[case["repo_url"]], model, judge_model): case
+                pool.submit(run_case, case, clones[case["repo_url"]], provider, model, judge_model): case
                 for case in usable
             }
             for future in concurrent.futures.as_completed(futures):
@@ -394,7 +438,7 @@ def main() -> None:
                 pass
 
     rows.sort(key=lambda r: r["id"])
-    write_results(rows, skipped, model, output_md, output_json)
+    write_results(rows, skipped, provider, model, output_md, output_json)
 
 
 if __name__ == "__main__":

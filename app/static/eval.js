@@ -70,7 +70,7 @@ async function load() {
 
   container.innerHTML = `
     <div class="card">
-      <p style="margin-top:0"><b>Model:</b> ${escapeHtml(data.model)} &nbsp; <b>Cases:</b> ${data.cases_run} run${
+      <p style="margin-top:0"><b>Provider:</b> ${escapeHtml(data.provider || "—")} &nbsp; <b>Model:</b> ${escapeHtml(data.model)} &nbsp; <b>Cases:</b> ${data.cases_run} run${
         data.cases_skipped && data.cases_skipped.length ? `, ${data.cases_skipped.length} skipped` : ""
       }</p>
       <table class="data-table">
